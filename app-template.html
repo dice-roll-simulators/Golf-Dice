@@ -1681,6 +1681,12 @@
     const owgrTotal = {};
     Object.entries(DATA.startingOwgr).forEach(([name, avg]) => { owgrTotal[name] = avg * OWGR_DIVISOR; });
     const champ = {};
+    const challenger = {};
+    // A depth-pool (Challenger Series) player who qualifies for THE PLAYERS or
+    // a major earns the same finish-based points as anyone else there, but
+    // they bank on the Challenger Series board instead of the Championship
+    // Series one (which stays roster-only) — same points, other division.
+    const depthNames = new Set(STATE.currentDepthPool.map(p => p.name));
     DATA.tournaments.forEach(t => {
       if (t.key === excludeKey) return;
       if (t.group === 'lastchance') return; // never feeds this season's points
@@ -1703,11 +1709,13 @@
       rankedRows.forEach((r, i) => {
         owgrTotal[r.p.name] = (owgrTotal[r.p.name] || 0) + owgrPts[i];
         champ[r.p.name] = (champ[r.p.name] || 0) + champPts[i];
+        if (depthNames.has(r.p.name)) challenger[r.p.name] = (challenger[r.p.name] || 0) + champPts[i];
       });
     });
     // Challenger Series: feeds World Ranking at half value, feeds its own
-    // separate points board at full value, never touches `champ` above.
-    const challenger = {};
+    // separate points board at full value, never touches the Championship
+    // board (though depth-pool players' points from THE PLAYERS/majors
+    // are added above).
     STATE.challengerResults.forEach(ev => {
       if (ev.triggerKey === excludeKey) return;
       if (!withinScope(ev.triggerKey)) return;
@@ -2808,6 +2816,21 @@
         if (r.rank <= 10) top10[r.name] = (top10[r.name] || 0) + 1;
       });
     });
+    // Depth-pool players' finishes in THE PLAYERS / the majors count too,
+    // matching how their points there now feed this board.
+    const depthNames = new Set(STATE.currentDepthPool.map(p => p.name));
+    DATA.tournaments.forEach(t => {
+      if (t.group !== 'players' && t.group !== 'major') return;
+      if (!isTournamentComplete(t.key)) return;
+      const std = tournamentStandingsRows(t.key);
+      if (!std) return;
+      std.ranked.forEach(r => {
+        if (!depthNames.has(r.p.name)) return;
+        const pos = parseInt(String(r.posLabel).replace('T', ''), 10);
+        if (pos === 1) wins[r.p.name] = (wins[r.p.name] || 0) + 1;
+        if (pos <= 10) top10[r.p.name] = (top10[r.p.name] || 0) + 1;
+      });
+    });
     return { wins, top10 };
   }
 
@@ -3091,7 +3114,7 @@
     const lastChallengerKey = STATE.challengerLog.length ? STATE.challengerLog[STATE.challengerLog.length - 1] : null;
     attachMovement(rows, lastChallengerKey ? computeStandings(lastChallengerKey).challenger : null, ([, pts]) => pts > 0);
     el.innerHTML = `<div class="view-head"><h2>Challenger Series Standings</h2><div class="meta">${rows.length} players on the board</div></div>
-      <p class="view-note">Season points from the auto-run Challenger Series companion events, at the same per-tournament value as the real Championship Series (Signature-tier FedEx Cup points) — but this board and that one never affect each other. The Move column shows the shift caused by the last Challenger Series event${lastChallengerKey ? ` (triggered by ${byKey[lastChallengerKey].name})` : ''}. Wins and Top 10 tally actual finishes across every Challenger Series event run so far. Click a player's name for their full results so far.</p>`;
+      <p class="view-note">Season points from the auto-run Challenger Series companion events, at the same per-tournament value as the real Championship Series (Signature-tier FedEx Cup points) — but this board and that one never affect each other. The Move column shows the shift caused by the last Challenger Series event${lastChallengerKey ? ` (triggered by ${byKey[lastChallengerKey].name})` : ''}. Challenger-division players who qualify for THE PLAYERS or a major bank the same finish-based points there onto this board (never the Championship Series one), and those finishes count toward Wins and Top 10 too. Wins and Top 10 otherwise tally actual finishes across every Challenger Series event run so far. Click a player's name for their full results so far.</p>`;
     if (allYears.length > 1) {
       const pickerHost = document.createElement('div');
       el.insertBefore(pickerHost, el.children[1]);

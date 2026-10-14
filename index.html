@@ -238,7 +238,7 @@
       // Championship roster / depth pool, since DATA itself is immutable
       // static JSON and can't carry a promoted/relegated roster across seasons.
       seasonNumber: 1, seasonYear: null, currentRoster: null, currentDepthPool: null,
-      playerBirthYears: {}, lastSeasonSummary: null, seasonStartingOwgr: {}, seasonHistory: [],
+      playerBirthYears: {}, lastSeasonSummary: null, seasonStartingOwgr: {}, seasonHistory: [], seasonExemptions: {},
     };
   }
   let STATE = defaultState();
@@ -499,15 +499,17 @@
     const pName = pKey && byKey[pKey] ? byKey[pKey].name : null;
     const NOTES = {
       players: 'the top 156 in World Ranking.',
-      masters: `the top 50 in World Ranking, the top 30 in Championship Series points, exempt past champions, and a random fill out to a field of ${t.target || 95}.`,
-      pga: 'the top 120 in World Ranking, up to 10 exempt past champions, and 20 simulated PGA Championship club professionals.',
-      usopen: 'the top 100 in World Ranking, exempt past champions, and a USA-weighted random fill to 150.',
-      open: 'the top 100 in World Ranking, exempt past champions, and a Europe-weighted random fill to 150.',
+      masters: `the top 50 in World Ranking, the top 30 in Championship Series points, exempt past champions, last year's finishers (Masters top 12, PGA top 4, U.S. Open top 5 and Open top 5, all with ties), and a random fill out to a field of ${t.target || 95}.`,
+      pga: 'the top 120 in World Ranking, up to 10 exempt past champions, last year\'s PGA Championship top 10 and ties, and 20 simulated PGA Championship club professionals.',
+      usopen: 'the top 100 in World Ranking, exempt past champions, last year\'s U.S. Open top 10 and ties, and a USA-weighted random fill to 150.',
+      open: 'the top 100 in World Ranking, exempt past champions, last year\'s Open top 10 and ties, and a Europe-weighted random fill to 150.',
       finale: 'the top 90 in Championship Series points — no other categories.',
     };
     const body = NOTES[t.key];
     if (!body || !pName) return '';
-    return `<p class="view-note">Field locked in the moment <strong>${pName}</strong> was confirmed complete: ${body}</p>`;
+    const prevYear = t.categories && t.categories.prevYear;
+    const prevYearNote = prevYear ? ` ${prevYear} of the field ${prevYear === 1 ? 'is' : 'are'} in on last year's finishes alone (anyone already qualified another way isn't counted).` : '';
+    return `<p class="view-note">Field locked in the moment <strong>${pName}</strong> was confirmed complete: ${body}${prevYearNote}</p>`;
   }
   // A stable display order — same convention as the Championship roster's
   // fixed field order — superseded everywhere it's actually shown by live
@@ -571,6 +573,59 @@
     const byChamp = ALL_PLAYERS.slice().sort((a, b) => (champ[b.name] || 0) - (champ[a.name] || 0));
     return { byOwgr, byChamp };
   }
+  // ---- finish-based exemptions into NEXT year's majors ----
+  // Last year's top finishers (and ties) are guaranteed a spot: the Masters
+  // takes its own top 12 plus the PGA's top 4, U.S. Open's top 5 and Open's
+  // top 5; the PGA, U.S. Open and Open each take their own top 10. Worked out
+  // from the final leaderboards at the season transition and held in
+  // STATE.seasonExemptions for the new season. Anyone already qualified
+  // another way is simply already in the field (it's a name-keyed Map), so an
+  // exemption only ever adds the players who wouldn't otherwise be there.
+  function majorFinishers(tKey, n) {
+    if (!isTournamentComplete(tKey)) return [];
+    const std = tournamentStandingsRows(tKey);
+    if (!std) return [];
+    // posLabel is the start of a tie group ("T10" = tied from 10th), so the
+    // "& ties" part falls out of a plain <= n check.
+    return std.ranked
+      .filter(r => parseInt(String(r.posLabel).replace('T', ''), 10) <= n)
+      .map(r => ({ name: r.p.name, country: r.p.country, tag: r.p.tag || 'tour' }));
+  }
+  function computeNextSeasonExemptions() {
+    const seen = new Set();
+    const mastersList = [...majorFinishers('masters', 12), ...majorFinishers('pga', 4), ...majorFinishers('usopen', 5), ...majorFinishers('open', 5)]
+      .filter(e => !seen.has(e.name) && seen.add(e.name));
+    return {
+      masters: mastersList,
+      pga: majorFinishers('pga', 10),
+      usopen: majorFinishers('usopen', 10),
+      open: majorFinishers('open', 10),
+    };
+  }
+  // Someone who has since left the system (aged out at 50+) mustn't be
+  // resurrected by an old exemption; legacy past champions and PGA club pros
+  // aren't part of the roster/depth pool, so they're re-minted from the entry.
+  function resolveExemptEntry(e) {
+    const existing = ALL_PLAYERS_BY_NAME.get(e.name);
+    if (existing) return existing;
+    if (e.tag === 'legacy') return pastChampionEntry(e.name, e.country);
+    if (e.tag === 'clubpro') { NAME_INDEX.set(e.name, e.country); return { name: e.name, country: e.country, tag: 'clubpro' }; }
+    return null;
+  }
+  // Adds this season's exemptions for one major to `set`, returning how many
+  // players that actually added (i.e. weren't already qualified).
+  function addExemptions(set, key) {
+    const list = (STATE.seasonExemptions && STATE.seasonExemptions[key]) || [];
+    let added = 0;
+    list.forEach(e => {
+      if (set.has(e.name)) return;
+      const p = resolveExemptEntry(e);
+      if (!p) return;
+      set.set(e.name, p);
+      added++;
+    });
+    return added;
+  }
   function buildPlayersField(upToKey) {
     const { byOwgr } = liveFieldRankings(upToKey);
     return { field: byOwgr.slice(0, 156), categories: { ranking: 156 } };
@@ -583,9 +638,10 @@
     DATA.pastChampions.masters.forEach(([name, by, country]) => {
       if (DATA.year - by < 70) set.set(name, pastChampionEntry(name, country));
     });
+    const prevYear = addExemptions(set, 'masters');
     const target = 90 + Math.floor(Math.random() * 11); // 90-100
     randomFillClient(set, target, null);
-    return { field: Array.from(set.values()), target, categories: { ranking: 50, pgaPoints: 30 } };
+    return { field: Array.from(set.values()), target, categories: { ranking: 50, pgaPoints: 30, prevYear } };
   }
   function buildPgaField(upToKey) {
     const { byOwgr } = liveFieldRankings(upToKey);
@@ -594,6 +650,7 @@
     const under60 = DATA.pastChampions.pga.filter(([, by]) => DATA.year - by < 60);
     const pickList = under60.length >= 10 ? under60 : DATA.pastChampions.pga.filter(([, by]) => DATA.year - by < 70);
     pickList.slice(0, 10).forEach(([name, by, country]) => set.set(name, pastChampionEntry(name, country)));
+    const prevYear = addExemptions(set, 'pga');
     for (let i = 0; i < 20; i++) {
       let name;
       do {
@@ -603,7 +660,7 @@
       } while (set.has(name) || ALL_PLAYERS_BY_NAME.has(name));
       set.set(name, { name, country: 'USA', tag: 'clubpro' });
     }
-    return { field: Array.from(set.values()), categories: { ranking: 120, pastChamps: pickList.slice(0, 10).length, clubPros: 20 } };
+    return { field: Array.from(set.values()), categories: { ranking: 120, pastChamps: pickList.slice(0, 10).length, clubPros: 20, prevYear } };
   }
   function buildUsOpenField(upToKey) {
     const { byOwgr } = liveFieldRankings(upToKey);
@@ -612,8 +669,9 @@
     DATA.pastChampions.usopen.forEach(([name, by, country]) => {
       if (DATA.year - by < 70) set.set(name, pastChampionEntry(name, country));
     });
+    const prevYear = addExemptions(set, 'usopen');
     randomFillClient(set, 150, 'US');
-    return { field: Array.from(set.values()), categories: { ranking: 100 } };
+    return { field: Array.from(set.values()), categories: { ranking: 100, prevYear } };
   }
   function buildOpenField(upToKey) {
     const { byOwgr } = liveFieldRankings(upToKey);
@@ -622,8 +680,9 @@
     DATA.pastChampions.open.forEach(([name, by, country]) => {
       if (DATA.year - by < 70) set.set(name, pastChampionEntry(name, country));
     });
+    const prevYear = addExemptions(set, 'open');
     randomFillClient(set, 150, 'EU');
-    return { field: Array.from(set.values()), categories: { ranking: 100 } };
+    return { field: Array.from(set.values()), categories: { ranking: 100, prevYear } };
   }
   // The Championship Series Finale: the top 90 in Championship Series
   // points — no past champions, no club pros, no random fill — as of right
@@ -1011,6 +1070,10 @@
       agedOut: agedOut.map(p => `${p.name} (${getPlayerAge(p.name, newSeasonYear)}${isRealBirthYear(p.name) ? '' : '*'})`),
     };
 
+    // Next season's finish-based major exemptions come from THIS season's
+    // final leaderboards, so they have to be worked out before the reset.
+    const nextExemptions = computeNextSeasonExemptions();
+
     // Archive this season's event winners, full tournament leaderboards, and
     // final Championship/Challenger standings before scores/results reset
     // below — this is the only chance to capture any of it. Capped at 50
@@ -1043,6 +1106,7 @@
     STATE.majorFields = {};
     STATE.matchPlay = null;
     STATE.playoffs = {};
+    STATE.seasonExemptions = nextExemptions;
 
     STATE.seasonNumber += 1;
     STATE.seasonYear = newSeasonYear;

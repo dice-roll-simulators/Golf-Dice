@@ -150,9 +150,40 @@ const REAL_EXTRA = [
 
 // Fictional names for PGA Championship "club professional" qualifiers only —
 // the one category the user wants simulated rather than sourced from real people.
+// A deliberately wide pool of American surnames (English, Irish, Scots, German,
+// Italian, Polish, Scandinavian, Dutch, Hispanic, Greek, Slavic and more),
+// shared by the club-pro generator and the American prospect generator so a
+// season's made-up golfers rarely land on the same surname. The client also
+// refuses any surname already carried by someone in the game.
+const AMERICAN_SURNAMES = [
+  "Beringer","Whitlock","McAllister","Osterman","Pruett","Vance","Kessler","Radford","Stallings","Tibbetts","Crenwell","Hopwell","Sanderling","Odum","Brackett","Fenwick","Larrabee","Combs","Ostrander","Vollmer",
+  "Abernathy","Ackerman","Albright","Alderman","Ambrose","Amsden","Anselmo","Applegate","Arbuckle","Armistead","Ashworth","Atwood","Auerbach","Babcock","Baxter","Bellamy","Benedetti","Bergeron","Bertolini","Birchfield",
+  "Blanchard","Bledsoe","Boggs","Bonner","Boswell","Bowman","Boyette","Bradshaw","Branigan","Brennecke","Brewster","Brinkley","Brockman","Brubaker","Buchanan","Burkhart","Burleson","Cabrera","Caldwell","Cammarata",
+  "Canfield","Cantrell","Cardona","Carmichael","Carrigan","Cassidy","Castellano","Chambliss","Chandler","Chapin","Chastain","Chesney","Cipriani","Claiborne","Clemens","Clopton","Coffey","Colburn","Conklin","Connelly",
+  "Cordero","Cormier","Cosgrove","Coulter","Crabtree","Craddock","Crandall","Cromwell","Crowder","Cullen","Culpepper","Cuthbert","Dalrymple","Danner","Dardis","Davenport","Dedmon","Delacroix","Dempsey","Denham",
+  "Dermott","Devereaux","Dickerson","Dillard","Dobbins","Doerr","Donahue","Dorsey","Dougherty","Drummond","Dubois","Dunleavy","Durkin","Eastman","Eberhardt","Eddleman","Egan","Eklund","Elmore","Endicott",
+  "Engstrand","Esposito","Estes","Evander","Fagan","Fairchild","Falkner","Farnsworth","Fedor","Felder","Ferraro","Fitzgerald","Flaherty","Fleming","Fontaine","Forsythe","Fosdick","Fouts","Fralick","Frazier",
+  "Freeland","Frisch","Fullerton","Gaffney","Galloway","Gambrell","Gantt","Gardella","Garrison","Gaskins","Gianni","Gilchrist","Gillespie","Glasgow","Goldsmith","Gorski","Gradowski","Grafton","Granger","Gregory",
+  "Griswold","Grosvenor","Gunderson","Gustafson","Hadley","Hagerty","Halvorsen","Hammond","Hanlon","Hardwick","Harkin","Harmon","Hartigan","Hathaway","Havlicek","Hawthorne","Haynesworth","Heffner","Heinz","Henley",
+  "Herrera","Hickey","Hildebrand","Hinkle","Hodgkins","Hoffner","Holcombe","Holzer","Hooper","Hornsby","Horvath","Houlihan","Hubbell","Huffman","Hulett","Hutchinson","Ingersoll","Irvine","Jablonski","Jacobsen",
+  "Jarrett","Jeffers","Jencks","Jessup","Jorgensen","Kaczmarek","Kalinowski","Kavanagh","Keegan","Kellerman","Kimbrough","Kincaid","Kinsella","Kirschner","Kittredge","Klingman","Knowlton","Koenig","Kowalczyk","Kramer",
+  "Kuhlman","Lachance","Lamont","Landry","Langston","Lanigan","Latham","Lavender","Leighton","Lemaster","Leopold","Lindgren","Littleton","Lombardi","Longstreet","Loomis","Lovejoy","Lundy","Lyman","Macklin",
+  "Madigan","Maguire","Malloy","Manning","Marlowe","Marrero","Marsden","Matheson","Maxfield","Mayhew","McBride","McClendon","McCormack","McDaniel","McFadden","McGowan","McKinley","McLaughlin","McNabb","McPherson",
+  "Meadows","Mercer","Metzger","Michalski","Middleton","Milligan","Mitchum","Moberly","Monahan","Montague","Moriarty","Morrissey","Mullins","Munro","Murdock","Nakamura","Navarro","Neidhardt","Nolan","Norwood",
+  "Oakley","Obermeyer","Ogletree","Oleary","Oliveira","Oneill","Ortega","Osgood","Padgett","Paganelli","Palmisano","Pappas","Parrish","Pasternak","Pendleton","Perkowski","Petrie","Pickett","Pinkerton","Plunkett",
+  "Poindexter","Polk","Pomeroy","Poulson","Prewitt","Pritchard","Quarles","Quigley","Rademacher","Raines","Rasmussen","Ravenel","Redmond","Renfroe","Reyes","Rhodes","Riggins","Rizzo","Roark","Rochford",
+  "Rosales","Rothschild","Rourke","Rowland","Rudolph","Rushing","Salazar","Samuelson","Sandoval","Santangelo","Satterfield","Scanlon","Schaefer","Schwartz","Scully","Seabrook","Sedgwick","Shackleford","Shaughnessy","Sheehan",
+  "Shelby","Sinclair","Skaggs","Slocum","Sorensen","Spaulding","Spellman","Stafford","Stamper","Stanhope","Steadman","Stockton","Strickland","Sullivan","Sutherland","Swanson","Tarkington","Teasdale","Tennant","Terrell",
+  "Thibodeaux","Thurman","Tidwell","Tillman","Toomey","Torrance","Townsend","Trevino","Tubbs","Tuttle","Ulrich","Upshaw","Valdez","Vandiver","Varner","Vasquez","Venable","Vickers","Villanueva","Voss",
+  "Wadsworth","Wagoner","Waldrop","Wallingford","Walsh","Wannamaker","Warburton","Washburn","Waterman","Weatherby","Weissman","Wellman","Wentworth","Westbrook","Whelan","Whitaker","Whitcomb","Wilkerson","Willoughby","Winfield",
+  "Witherspoon","Wolcott","Woodard","Wyatt","Yarborough","Yates","Youngblood","Zabriskie","Zeller","Zielinski","Zimmerman","Zuckerman"
+];
 const NAME_BANK = {
-  clubPro: ["Kelvin","Marv","Sal","Rusty","Dutch","Skip","Gordy","Norm","Chet","Dale","Lonnie","Wade","Boyd","Curt","Alton","Merle","Perry","Duane","Stan","Elmo"],
-  clubProLast: ["Beringer","Whitlock","McAllister","Osterman","Pruett","Vance","Kessler","Radford","Stallings","Tibbetts","Crenwell","Hopwell","Sanderling","Odum","Brackett","Fenwick","Larrabee","Combs","Ostrander","Vollmer"]
+  clubPro: ["Kelvin","Marv","Sal","Rusty","Dutch","Skip","Gordy","Norm","Chet","Dale","Lonnie","Wade","Boyd","Curt","Alton","Merle","Perry","Duane","Stan","Elmo",
+    "Gene","Russ","Vern","Cliff","Hank","Les","Roy","Walt","Ned","Clyde","Floyd","Gil","Burt","Lyle","Mitch","Doug","Rick","Randy","Terry","Glenn",
+    "Dwight","Wayne","Darrell","Ron","Kirk","Brent","Todd","Craig","Greg","Troy","Kurt","Dean","Neil","Lance","Garth","Roger","Bobby","Ray","Carl","Earl",
+    "Leon","Ross","Hal","Ira","Otis","Abe","Lou","Mel","Vic","Bart","Dirk","Fritz","Gus","Jerry","Lenny","Mort","Nels","Orville","Rod","Sid"],
+  clubProLast: [...new Set(AMERICAN_SURNAMES)]
 };
 
 // Real, public-record birth years for real, named professional golfers, used

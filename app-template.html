@@ -402,9 +402,11 @@
   // with any name already in play anywhere in the app.
   function generateProspectGolfers(n, internationalCount) {
     const pools = prospectNamePools();
+    pools.USA.last = DATA.clubProNames.clubProLast; // the wide shared American surname pool
     const intlKeys = Object.keys(pools).filter(k => k !== 'USA');
     const existing = new Set(ALL_PLAYERS.map(p => p.name));
     DATA.tournaments.forEach(t => t.field.forEach(p => existing.add(p.name)));
+    const usedSur = usedSurnameSet();
     const intlSlots = new Set();
     while (intlSlots.size < Math.min(internationalCount, n)) {
       intlSlots.add(Math.floor(Math.random() * n));
@@ -413,17 +415,32 @@
     for (let i = 0; i < n; i++) {
       const poolKey = intlSlots.has(i) ? intlKeys[Math.floor(Math.random() * intlKeys.length)] : 'USA';
       const pool = pools[poolKey];
-      let name, tries = 0;
+      let name, last, tries = 0;
+      // Prefer a surname nobody in the game already has; only once a pool's
+      // genuinely run dry of fresh ones does a repeat get through.
       do {
         const f = pool.first[Math.floor(Math.random() * pool.first.length)];
-        const l = pool.last[Math.floor(Math.random() * pool.last.length)];
-        name = `${f} ${l}`;
+        last = pool.last[Math.floor(Math.random() * pool.last.length)];
+        name = `${f} ${last}`;
         tries++;
-      } while ((existing.has(name) || out.some(o => o.name === name)) && tries < 50);
+      } while ((existing.has(name) || (tries < 80 && usedSur.has(lastToken(last)))) && tries < 200);
       existing.add(name);
+      usedSur.add(lastToken(last));
       out.push({ name, country: pool.country });
     }
     return out;
+  }
+  function lastToken(s) { return s.trim().split(/\s+/).pop().toLowerCase(); }
+  // Every surname already carried by anyone in the game — the live roster and
+  // depth pool, every field built so far, and every player ever given a
+  // starting ranking (which covers legacy past champions and club pros).
+  function usedSurnameSet() {
+    const s = new Set();
+    const add = (n) => s.add(lastToken(surname(n)));
+    ALL_PLAYERS.forEach(p => add(p.name));
+    DATA.tournaments.forEach(t => t.field.forEach(p => add(p.name)));
+    Object.keys(DATA.startingOwgr).forEach(add);
+    return s;
   }
 
   // ---------------- player-age system ----------------
@@ -651,13 +668,18 @@
     const pickList = under60.length >= 10 ? under60 : DATA.pastChampions.pga.filter(([, by]) => DATA.year - by < 70);
     pickList.slice(0, 10).forEach(([name, by, country]) => set.set(name, pastChampionEntry(name, country)));
     const prevYear = addExemptions(set, 'pga');
+    // Club pros: a different surname each, and never one already carried by
+    // anyone in the game.
+    const usedSur = usedSurnameSet();
     for (let i = 0; i < 20; i++) {
-      let name;
+      let name, l, tries = 0;
       do {
         const f = DATA.clubProNames.clubPro[Math.floor(Math.random() * DATA.clubProNames.clubPro.length)];
-        const l = DATA.clubProNames.clubProLast[Math.floor(Math.random() * DATA.clubProNames.clubProLast.length)];
+        l = DATA.clubProNames.clubProLast[Math.floor(Math.random() * DATA.clubProNames.clubProLast.length)];
         name = `${f} ${l}`;
-      } while (set.has(name) || ALL_PLAYERS_BY_NAME.has(name));
+        tries++;
+      } while ((set.has(name) || ALL_PLAYERS_BY_NAME.has(name) || (tries < 150 && usedSur.has(lastToken(l)))) && tries < 300);
+      usedSur.add(lastToken(l));
       set.set(name, { name, country: 'USA', tag: 'clubpro' });
     }
     return { field: Array.from(set.values()), categories: { ranking: 120, pastChamps: pickList.slice(0, 10).length, clubPros: 20, prevYear } };

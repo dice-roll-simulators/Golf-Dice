@@ -246,18 +246,94 @@
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) STATE = Object.assign(defaultState(), JSON.parse(saved));
   } catch (e) {}
+
+  // ---------------- multi-tab-safe saving ----------------
+  // Every browser tab keeps its OWN copy of the save in memory and used to
+  // write that whole copy over the stored one on every save. With two tabs
+  // open (e.g. split view), a tab that hadn't seen the other's latest entries
+  // silently wiped them the next time it saved — confirming one event in a
+  // stale tab erased a whole event entered in the other. Each save now
+  // carries a revision number: a tab that finds the stored revision is newer
+  // than the one it last saw merges that newer data in rather than
+  // overwriting it, other tabs adopt a save the moment it's written, and a
+  // season rollover elsewhere is adopted wholesale.
+  // Each write stamps "<revision>:<this tab's id>". A tab compares the stamp
+  // in storage with the last one it wrote or loaded: any difference means a
+  // DIFFERENT tab saved in between (a bare revision number could collide or
+  // be mistaken for current if events arrive late).
+  const REV_KEY = STORAGE_KEY + ':rev';
+  const TAB_ID = Math.random().toString(36).slice(2);
+  function revStamp() {
+    try { return localStorage.getItem(REV_KEY) || ''; } catch (e) { return ''; }
+  }
+  function stampRev(stamp) { return parseInt(String(stamp).split(':')[0], 10) || 0; }
+  let myStamp = revStamp();
+  let reconciling = false;
+  function writeState() {
+    const rev = Math.max(stampRev(revStamp()), STATE._rev || 0) + 1;
+    const stamp = rev + ':' + TAB_ID;
+    STATE._rev = rev;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
+    localStorage.setItem(REV_KEY, stamp);
+    myStamp = stamp;
+  }
+  // Pull anything another tab saved that this one hasn't seen into memory —
+  // only ever ADDING missing entries, never discarding this tab's own.
+  function mergeStoredIntoState(s) {
+    Object.entries(s.scores || {}).forEach(([k, rounds]) => {
+      const mine = STATE.scores[k] || (STATE.scores[k] = {});
+      ['r1', 'r2', 'r3', 'r4'].forEach(r => {
+        const theirs = rounds[r]; if (!theirs) return;
+        const m = mine[r] || (mine[r] = {});
+        Object.entries(theirs).forEach(([name, v]) => {
+          const cur = m[name];
+          const curEmpty = cur === undefined || cur === null || (Array.isArray(cur) && cur.every(h => h === null));
+          if (curEmpty) m[name] = v;
+          else if (Array.isArray(cur) && Array.isArray(v) && cur.includes(null) && !v.includes(null)) m[name] = v;
+        });
+      });
+    });
+    Object.entries(s.roundLocked || {}).forEach(([k, rl]) => { STATE.roundLocked[k] = Object.assign({}, rl, STATE.roundLocked[k] || {}); });
+    Object.entries(s.majorFields || {}).forEach(([k, v]) => { if (!STATE.majorFields[k]) STATE.majorFields[k] = v; });
+    Object.entries(s.playoffs || {}).forEach(([k, v]) => { if (!STATE.playoffs[k]) STATE.playoffs[k] = v; });
+    Object.entries(s.challengerRefreshCounts || {}).forEach(([k, v]) => { STATE.challengerRefreshCounts[k] = Math.max(STATE.challengerRefreshCounts[k] || 0, v); });
+    (s.challengerLog || []).forEach(k => { if (!STATE.challengerLog.includes(k)) STATE.challengerLog.push(k); });
+    (s.completionLog || []).forEach(k => { if (!STATE.completionLog.includes(k)) STATE.completionLog.push(k); });
+    const haveEvents = new Set(STATE.challengerResults.map(ev => ev.triggerKey));
+    (s.challengerResults || []).forEach(ev => { if (!haveEvents.has(ev.triggerKey)) STATE.challengerResults.push(ev); });
+    Object.entries(s.legacyStartingOwgr || {}).forEach(([k, v]) => { if (!(k in STATE.legacyStartingOwgr)) STATE.legacyStartingOwgr[k] = v; });
+    if (!STATE.matchPlay && s.matchPlay) STATE.matchPlay = s.matchPlay;
+    if ((s.seasonHistory || []).length > (STATE.seasonHistory || []).length) STATE.seasonHistory = s.seasonHistory;
+  }
+  function reconcileWithStored() {
+    const stamp = revStamp();
+    let stored; try { stored = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (e) { return; }
+    if (!stored) return;
+    const storedSeason = stored.seasonNumber || 1, mySeason = STATE.seasonNumber || 1;
+    if (storedSeason > mySeason) { adoptState(stored, stamp); return; } // the season rolled over elsewhere
+    if (storedSeason === mySeason) mergeStoredIntoState(stored);        // (an older season's data never merges in)
+    myStamp = stamp;
+    STATE._rev = Math.max(STATE._rev || 0, stored._rev || 0);
+    try { ensureMajorFields(); ensureLastChanceFields(); } catch (e) { console.error('Fairway Draft Board: could not rehydrate fields after merging', e); }
+  }
   function saveState() {
+    if (!reconciling && revStamp() !== myStamp) {
+      reconciling = true;
+      try { reconcileWithStored(); } catch (e) { console.error('Fairway Draft Board: could not reconcile with the newer save in storage', e); } finally { reconciling = false; }
+    }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
+      writeState();
     } catch (e) {
       // Most likely a quota overflow from a long seasonHistory archive (full
       // past leaderboards for up to 50 seasons adds up) — drop the oldest
       // half of it and retry once, rather than silently losing this save
       // (and every save after it) entirely. Current play always wins over
       // old archives.
+      try { localStorage.removeItem(STORAGE_KEY + ':auto-latest'); localStorage.removeItem(STORAGE_KEY + ':auto-best'); } catch (e1) {}
+      try { writeState(); return; } catch (e1) {}
       if (STATE.seasonHistory && STATE.seasonHistory.length > 1) {
         STATE.seasonHistory = STATE.seasonHistory.slice(Math.ceil(STATE.seasonHistory.length / 2));
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } catch (e2) {}
+        try { writeState(); } catch (e2) {}
       }
     }
   }
@@ -512,6 +588,9 @@
         : `the bottom 30 of the Championship Series roster (91st&ndash;120th), the Challenger Series standings ranked 26th&ndash;45th, and 10 freshly generated PGA Tour U / Korn Ferry Tour prospects. Never earns Championship Series or World Ranking points — the top 5 in Stage 4 earn a promotion to next season's Championship Series roster instead.`;
       return `<p class="view-note">Field set: ${body}</p>`;
     }
+    if (t.categories && t.categories.reconstructed) {
+      return `<p class="view-note">Field rebuilt from the ${t.categories.reconstructed} players with saved scores (the original field record was missing).</p>`;
+    }
     const pKey = PRECEDING_EVENT[t.key];
     const pName = pKey && byKey[pKey] ? byKey[pKey].name : null;
     const NOTES = {
@@ -716,6 +795,23 @@
   }
   const MAJOR_FIELD_BUILDERS = { players: buildPlayersField, masters: buildMastersField, pga: buildPgaField, usopen: buildUsOpenField, open: buildOpenField, finale: buildFinaleField };
 
+  function reconstructFieldFromScores(tKey) {
+    const sc = STATE.scores[tKey];
+    if (!sc) return null;
+    const names = new Set();
+    ['r1', 'r2', 'r3', 'r4'].forEach(r => Object.keys(sc[r] || {}).forEach(n => names.add(n)));
+    if (!names.size) return null;
+    const legacyCountry = {};
+    Object.values(DATA.pastChampions).forEach(list => list.forEach(([n, , c]) => { legacyCountry[n] = c; }));
+    const field = Array.from(names).map(name => {
+      const known = ALL_PLAYERS_BY_NAME.get(name);
+      if (known) return known;
+      if (legacyCountry[name]) return pastChampionEntry(name, legacyCountry[name]);
+      NAME_INDEX.set(name, NAME_INDEX.get(name) || 'USA');
+      return { name, country: NAME_INDEX.get(name), tag: 'clubpro' };
+    });
+    return { field, target: undefined, categories: { reconstructed: field.length } };
+  }
   // Builds (once) and persists each major/THE PLAYERS field the moment the
   // event right before it is locked in. A field, once built, never changes —
   // like a real major's exemption list is set once qualifying closes, not
@@ -740,7 +836,10 @@
       }
       if (t.field && t.field.length > 0) return; // already built this session
       if (!precedingEventReady(tKey)) return;
-      const built = MAJOR_FIELD_BUILDERS[tKey](PRECEDING_EVENT[tKey]);
+      // Scores already exist for this event but its saved field is gone: an
+      // earlier field was played, so rebuild it from who actually has scores
+      // rather than rolling a fresh random one that wouldn't match them.
+      const built = reconstructFieldFromScores(tKey) || MAJOR_FIELD_BUILDERS[tKey](PRECEDING_EVENT[tKey]);
       const orderedField = fieldOut(built.field);
       const startOrder = shuffledClient(orderedField).map(p => p.name);
       t.field = orderedField;
@@ -1519,6 +1618,7 @@
     ensureMatchPlay();
     ensureKnockoutBracket();
     ensureLastChanceFields();
+    takeSafetySnapshot();
   }
   // Wipes a tournament back to unplayed — scores, round locks, and its
   // Challenger Series companion event (if one has auto-run off it) — so a
@@ -2226,6 +2326,7 @@
     ensureMatchPlay();
     ensureKnockoutBracket();
     ensureLastChanceFields();
+          takeSafetySnapshot();
           draw();
           if (currentView === 'lb-' + tKey) renderLeaderboard(tKey);
         });
@@ -3398,30 +3499,127 @@
         return;
       }
       if (!confirm('Restore this backup? This replaces everything currently entered in this browser and cannot be undone.')) return;
-      STATE = Object.assign(defaultState(), parsed);
-      // The restored backup may carry a different roster/depth pool (e.g. a
-      // later season) than whatever this session already built — repoint
-      // every champ-group field at it, and force every dynamically-built
-      // field (majors, Finale, Last Chance) to rehydrate from the backup's
-      // own cache instead of keeping what this session had built before
-      // the restore.
-      applyCurrentRosterToChampFields();
-      refreshAllPlayers();
-      STATE.currentRoster.forEach(p => NAME_INDEX.set(p.name, p.country));
-      STATE.currentDepthPool.forEach(p => NAME_INDEX.set(p.name, p.country));
-      Object.keys(MAJOR_FIELD_BUILDERS).forEach(k => { const t = byKey[k]; if (t) t.field = []; });
-      lastChanceKeys().forEach(k => { const t = byKey[k]; if (t) t.field = []; });
-      updateSeasonHeader();
-      saveState();
-      checkChallengerTriggers();
-      checkCompletionLog();
-      ensureMajorFields();
-    ensureMatchPlay();
-    ensureKnockoutBracket();
-    ensureLastChanceFields();
+      // A backup may carry a different roster/depth pool (e.g. a later
+      // season) than this session built — applyRestoredState repoints every
+      // champ field at it and rehydrates every dynamic field from the
+      // backup's own cache.
+      applyRestoredState(parsed);
       refreshExport();
       importStatus.textContent = 'Backup restored.';
     });
+
+    // Automatic safety snapshots (see takeSafetySnapshot).
+    const snapHost = document.createElement('div');
+    snapHost.className = 'data-section';
+    el.appendChild(snapHost);
+    function fmtSnap(snap, label) {
+      if (!snap) return `<p class="view-note"><strong>${label}:</strong> none yet.</p>`;
+      const when = new Date(snap.meta.savedAt).toLocaleString();
+      const names = snap.meta.locked.map(k => (byKey[k] ? byKey[k].name : k)).join(', ') || 'none';
+      return `<p class="view-note"><strong>${label}:</strong> ${when} &middot; ${snap.meta.season} season &middot; ${snap.meta.count} scores entered &middot; fully locked: ${names}</p>`;
+    }
+    snapHost.innerHTML = `<h3>Automatic safety snapshots</h3>
+      <p class="view-note">Every time you lock a round or tournament, a snapshot of your season is kept in this browser. "Fullest" is only ever replaced by a save with at least as many scores entered, so it survives even if something overwrites your live save. Restoring one keeps your season history archive.</p>
+      <div id="snap-info"></div>
+      <div class="picker-row"><button class="btn danger" id="restore-best-btn">Restore fullest snapshot</button><button class="btn danger" id="restore-latest-btn">Restore latest snapshot</button><span class="view-note" id="snap-status" style="margin:0;"></span></div>`;
+    const snapBest = readSnapshot(SNAP_BEST), snapLatest = readSnapshot(SNAP_LATEST);
+    snapHost.querySelector('#snap-info').innerHTML = fmtSnap(snapBest, 'Fullest') + fmtSnap(snapLatest, 'Latest');
+    [['#restore-best-btn', snapBest, 'fullest'], ['#restore-latest-btn', snapLatest, 'latest']].forEach(([sel, snap, label]) => {
+      const btn = snapHost.querySelector(sel);
+      btn.disabled = !snap;
+      btn.addEventListener('click', () => {
+        if (!snap || !confirm(`Restore the ${label} snapshot? This replaces everything currently entered in this browser (your season history archive is kept).`)) return;
+        applyRestoredState(Object.assign({}, snap.state, { seasonHistory: STATE.seasonHistory }));
+        refreshExport();
+        snapHost.querySelector('#snap-status').textContent = 'Snapshot restored.';
+      });
+    });
+  }
+
+  // ---------------- live tab sync ----------------
+  // Re-derive everything built from STATE (champ fields, name index, dynamic
+  // major/Last Chance fields, season header) after STATE itself is swapped
+  // out — used when another tab's newer save is adopted and when restoring.
+  function resyncDerivedState() {
+    Object.entries(STATE.seasonStartingOwgr || {}).forEach(([name, avg]) => { DATA.startingOwgr[name] = avg; });
+    applyCurrentRosterToChampFields();
+    refreshAllPlayers();
+    STATE.currentRoster.forEach(p => NAME_INDEX.set(p.name, p.country));
+    STATE.currentDepthPool.forEach(p => NAME_INDEX.set(p.name, p.country));
+    Object.keys(MAJOR_FIELD_BUILDERS).forEach(k => { const t = byKey[k]; if (t) t.field = []; });
+    lastChanceKeys().forEach(k => { const t = byKey[k]; if (t) t.field = []; });
+    updateSeasonHeader();
+    ensureMajorFields();
+    ensureMatchPlay();
+    ensureKnockoutBracket();
+    ensureLastChanceFields();
+  }
+  function adoptState(parsed, stamp) {
+    STATE = Object.assign(defaultState(), parsed);
+    if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
+    if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
+    myStamp = stamp === undefined ? revStamp() : stamp;
+    resyncDerivedState();
+  }
+  // Another tab saved: pull the CURRENT storage (never a possibly delayed
+  // event snapshot) and adopt it, so split-view tabs stay in step live.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
+    const stamp = revStamp();
+    if (!stamp || stamp === myStamp) return;
+    let incoming; try { incoming = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (err) { return; }
+    if (!incoming || (incoming.seasonNumber || 1) < (STATE.seasonNumber || 1)) return;
+    try { adoptState(incoming, stamp); selectView(currentView); } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
+  });
+
+  // ---------------- automatic safety snapshots ----------------
+  // Taken every time a round or tournament is locked: a "latest" copy, and a
+  // "best" copy that's only replaced by a save with at least as many scores
+  // entered — so even if something ever did damage the live save, the
+  // fullest copy survives to restore from (Save / Load tab). The season
+  // history archive is left out to keep these small; restoring keeps the
+  // live one.
+  const SNAP_LATEST = STORAGE_KEY + ':auto-latest';
+  const SNAP_BEST = STORAGE_KEY + ':auto-best';
+  const SNAP_BEST_COUNT = STORAGE_KEY + ':auto-best-count';
+  function scoreEntryCount(s) {
+    let n = 0;
+    Object.values(s.scores || {}).forEach(rounds => Object.values(rounds).forEach(r => { n += Object.keys(r || {}).length; }));
+    return n;
+  }
+  function lockedEventKeys(s) {
+    return Object.keys(s.roundLocked || {}).filter(k => ['r1', 'r2', 'r3', 'r4'].every(r => s.roundLocked[k] && s.roundLocked[k][r]));
+  }
+  function takeSafetySnapshot() {
+    try {
+      const count = scoreEntryCount(STATE);
+      const meta = { savedAt: Date.now(), count, season: STATE.seasonYear, locked: lockedEventKeys(STATE) };
+      const payload = JSON.stringify({ meta, state: Object.assign({}, STATE, { seasonHistory: [] }) });
+      localStorage.setItem(SNAP_LATEST, payload);
+      const [bSeason, bCount] = (localStorage.getItem(SNAP_BEST_COUNT) || '').split(':').map(Number);
+      if (!bCount || bSeason !== STATE.seasonYear || count >= bCount) {
+        localStorage.setItem(SNAP_BEST, payload);
+        localStorage.setItem(SNAP_BEST_COUNT, STATE.seasonYear + ':' + count);
+      }
+    } catch (err) {
+      // Not enough room for snapshots — the live save always takes priority.
+      try { localStorage.removeItem(SNAP_LATEST); localStorage.removeItem(SNAP_BEST); localStorage.removeItem(SNAP_BEST_COUNT); } catch (e2) {}
+    }
+  }
+  function readSnapshot(key) {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  // Swap in a whole saved state (backup file or safety snapshot) as an
+  // intentional overwrite of the stored save.
+  function applyRestoredState(parsed) {
+    STATE = Object.assign(defaultState(), parsed);
+    if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
+    if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
+    myStamp = revStamp(); // deliberate overwrite, not a stale tab's save
+    resyncDerivedState();
+    saveState();
+    checkChallengerTriggers();
+    checkCompletionLog();
   }
 
   selectView('dice');

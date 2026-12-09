@@ -226,6 +226,16 @@
   }
   const DICE_BAGS = Object.fromEntries(DICE.map(d => [d.id, dieBag(d)]));
 
+  // Constants the startup path (and every save/restore) reads — declared up
+  // here, before anything runs, so a save in an unusual state can never hit
+  // a "used before it exists" error that stops the whole page loading.
+  const OWGR_DIVISOR = 40;
+  const CHALLENGER_REFRESH_LIMIT = 2;
+  const NAME_SUFFIXES = new Set(['jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv', 'v']);
+  const SNAP_LATEST = STORAGE_KEY + ':auto-latest';
+  const SNAP_BEST = STORAGE_KEY + ':auto-best';
+  const SNAP_BEST_COUNT = STORAGE_KEY + ':auto-best-count';
+
   // ---------------- state ----------------
   function defaultState() {
     return {
@@ -316,7 +326,12 @@
     STATE._rev = Math.max(STATE._rev || 0, stored._rev || 0);
     try { ensureMajorFields(); ensureLastChanceFields(); } catch (e) { console.error('Fairway Draft Board: could not rehydrate fields after merging', e); }
   }
+  // Open the page with "?readonly" on the end and nothing it does is ever
+  // written to storage — for looking at a save (or downloading a backup)
+  // without any risk of changing it.
+  const READ_ONLY = /[?&#]readonly\b/i.test(location.search + location.hash);
   function saveState() {
+    if (READ_ONLY) return;
     if (!reconciling && revStamp() !== myStamp) {
       reconciling = true;
       try { reconcileWithStored(); } catch (e) { console.error('Fairway Draft Board: could not reconcile with the newer save in storage', e); } finally { reconciling = false; }
@@ -1819,7 +1834,6 @@
   // Re-rolls one already-run Challenger Series event against the current
   // depth pool and standings — allowed up to twice per event, tracked in
   // STATE.challengerRefreshCounts.
-  const CHALLENGER_REFRESH_LIMIT = 2;
   function challengerRefreshesUsed(triggerKey) {
     return STATE.challengerRefreshCounts[triggerKey] || 0;
   }
@@ -1842,7 +1856,6 @@
   // per-tournament points on top, then divide by the same fixed 40 for
   // display. Championship Series points are a separate, un-averaged total —
   // real FedEx Cup points aren't divided by anything.
-  const OWGR_DIVISOR = 40;
   // `excludeKey`, when given, skips that one tournament's contribution (and
   // its Challenger Series companion, if any) entirely — this is how the
   // Standings tabs reconstruct "the rankings right before that submission"
@@ -1924,7 +1937,6 @@
 
   // Alphabetical order is by surname (e.g. "Rory McIlroy" sorts under "M"),
   // stripping generational suffixes so "Notah Begay III" sorts under "Begay".
-  const NAME_SUFFIXES = new Set(['jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv', 'v']);
   function surname(fullName) {
     const parts = fullName.trim().split(/\s+/);
     while (parts.length > 1 && NAME_SUFFIXES.has(parts[parts.length - 1].toLowerCase().replace(/\.$/, ''))) {
@@ -3564,6 +3576,7 @@
   // Another tab saved: pull the CURRENT storage (never a possibly delayed
   // event snapshot) and adopt it, so split-view tabs stay in step live.
   window.addEventListener('storage', (e) => {
+    if (READ_ONLY) return;
     if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
     const stamp = revStamp();
     if (!stamp || stamp === myStamp) return;
@@ -3579,9 +3592,6 @@
   // fullest copy survives to restore from (Save / Load tab). The season
   // history archive is left out to keep these small; restoring keeps the
   // live one.
-  const SNAP_LATEST = STORAGE_KEY + ':auto-latest';
-  const SNAP_BEST = STORAGE_KEY + ':auto-best';
-  const SNAP_BEST_COUNT = STORAGE_KEY + ':auto-best-count';
   function scoreEntryCount(s) {
     let n = 0;
     Object.values(s.scores || {}).forEach(rounds => Object.values(rounds).forEach(r => { n += Object.keys(r || {}).length; }));
@@ -3591,6 +3601,7 @@
     return Object.keys(s.roundLocked || {}).filter(k => ['r1', 'r2', 'r3', 'r4'].every(r => s.roundLocked[k] && s.roundLocked[k][r]));
   }
   function takeSafetySnapshot() {
+    if (READ_ONLY) return;
     try {
       const count = scoreEntryCount(STATE);
       const meta = { savedAt: Date.now(), count, season: STATE.seasonYear, locked: lockedEventKeys(STATE) };
@@ -3622,5 +3633,12 @@
     checkCompletionLog();
   }
 
+  if (READ_ONLY) {
+    const banner = document.createElement('div');
+    banner.className = 'disclaimer';
+    banner.style.marginBottom = '16px';
+    banner.innerHTML = '<b>Read-only mode</b> &mdash; nothing you do on this page is saved, so your stored season can\'t be changed by it. Use Save / Load &rarr; "Download backup file" to keep a copy. Remove <b>?readonly</b> from the address to play normally.';
+    document.querySelector('.main').prepend(banner);
+  }
   selectView('dice');
 </script>

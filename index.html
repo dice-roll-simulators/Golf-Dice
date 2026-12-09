@@ -279,6 +279,13 @@
   function stampRev(stamp) { return parseInt(String(stamp).split(':')[0], 10) || 0; }
   let myStamp = revStamp();
   let reconciling = false;
+  // Hole scores typed into a round that isn't finished yet live in memory
+  // only — the whole game is saved once the round is complete (every hole
+  // filled in), not on every keystroke. This flag marks that window.
+  let unsavedScoreEntry = false;
+  window.addEventListener('beforeunload', (e) => {
+    if (unsavedScoreEntry && !READ_ONLY) { e.preventDefault(); e.returnValue = ''; }
+  });
   function writeState() {
     const rev = Math.max(stampRev(revStamp()), STATE._rev || 0) + 1;
     const stamp = rev + ':' + TAB_ID;
@@ -286,6 +293,7 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
     localStorage.setItem(REV_KEY, stamp);
     myStamp = stamp;
+    unsavedScoreEntry = false;
   }
   // Pull anything another tab saved that this one hasn't seen into memory —
   // only ever ADDING missing entries, never discarding this tab's own.
@@ -415,6 +423,7 @@
   // season-1 DATA. Every later load just reuses whatever STATE already
   // has — which is the whole point, since a promoted/relegated roster
   // from a season transition has to live somewhere DATA itself can't.
+  const firstLoadBootstrap = STATE.seasonYear === null || !STATE.currentRoster || !STATE.currentDepthPool;
   if (STATE.seasonYear === null) STATE.seasonYear = DATA.year;
   if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
   if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
@@ -436,7 +445,9 @@
   // one) have to be persisted here in STATE and reapplied on top of it —
   // same idea as legacyStartingOwgr above, just for every player at once.
   Object.entries(STATE.seasonStartingOwgr).forEach(([name, avg]) => { DATA.startingOwgr[name] = avg; });
-  saveState();
+  // Only a brand-new save needs writing at load — re-saving an unchanged
+  // game on every page load just made other open tabs re-read and redraw.
+  if (firstLoadBootstrap) saveState();
   function updateSeasonHeader() {
     const el = document.getElementById('season-header');
     if (el) el.textContent = `${STATE.seasonYear} Season`;
@@ -2338,13 +2349,13 @@
     ensureMatchPlay();
     ensureKnockoutBracket();
     ensureLastChanceFields();
-          takeSafetySnapshot();
+          if (isTournamentLocked(tKey)) takeSafetySnapshot(); // a full tournament, not every round
           draw();
           if (currentView === 'lb-' + tKey) renderLeaderboard(tKey);
         });
         lockRow.appendChild(btn);
         if (!btn.disabled) lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Every hole for every player in the round is filled in — ready to lock.</span>');
-        else lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Fill in all 18 holes for everyone playing this round to enable this.</span>');
+        else lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Fill in all 18 holes for everyone playing this round to enable this. Scores are saved automatically once the round is complete.</span>');
       }
 
       let rows = t.field.map((p) => ({ p, fieldPos: (startOrderIndex.get(p.name) || 0) + 1, total: thruTotal(p.name), posLabel: null }));
@@ -2413,14 +2424,18 @@
           if (v === undefined) { input.value = ''; return; }
           const holes = holesFor(input.dataset.player);
           holes[input.dataset.hole] = v;
-          saveState();
+          if (!READ_ONLY) unsavedScoreEntry = true;
           // Live-update just this row's total + the lock button, without a full re-render (keeps focus/scroll steady).
           const tr = input.closest('tr');
           const totalCell = tr.querySelector('td:last-child');
           const complete = holes.every(h => h !== null);
           totalCell.innerHTML = complete ? fmtToPar(holes.reduce((a, b) => a + b, 0)) : '<span class="dash">–</span>';
+          const roundDone = roundComplete();
           const lockBtn = lockRow.querySelector('button');
-          if (lockBtn) lockBtn.disabled = !roundComplete();
+          if (lockBtn) lockBtn.disabled = !roundDone;
+          // Saved once, the moment the round is complete — not while it's
+          // still being filled in (that's what made entry feel heavy).
+          if (roundDone) saveState();
           if (currentView === 'lb-' + tKey) renderLeaderboard(tKey);
         });
       });
@@ -3575,14 +3590,22 @@
   }
   // Another tab saved: pull the CURRENT storage (never a possibly delayed
   // event snapshot) and adopt it, so split-view tabs stay in step live.
+  // Waits a beat so a burst of saves is picked up once, and never runs while
+  // scores are being typed here (they'd be replaced) — anything newer in
+  // storage is merged in at this tab's next save instead.
+  let adoptTimer = null;
   window.addEventListener('storage', (e) => {
     if (READ_ONLY) return;
     if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
+    clearTimeout(adoptTimer);
+    adoptTimer = setTimeout(() => {
+    if (unsavedScoreEntry) return;
     const stamp = revStamp();
     if (!stamp || stamp === myStamp) return;
     let incoming; try { incoming = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (err) { return; }
     if (!incoming || (incoming.seasonNumber || 1) < (STATE.seasonNumber || 1)) return;
     try { adoptState(incoming, stamp); selectView(currentView); } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
+    }, 400);
   });
 
   // ---------------- automatic safety snapshots ----------------

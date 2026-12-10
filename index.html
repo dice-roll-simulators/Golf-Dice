@@ -3645,19 +3645,27 @@
   // scores are being typed here (they'd be replaced) — anything newer in
   // storage is merged in at this tab's next save instead.
   let adoptTimer = null;
-  window.addEventListener('storage', (e) => {
-    if (READ_ONLY) return;
-    if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
-    clearTimeout(adoptTimer);
-    adoptTimer = setTimeout(() => {
-    if (unsavedScoreEntry) return;
+  function adoptFromStorage() {
+    if (READ_ONLY || unsavedScoreEntry) return;
     const stamp = revStamp();
     if (!stamp || stamp === myStamp) return;
     let incoming; try { incoming = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (err) { return; }
     if (!incoming || (incoming.seasonNumber || 1) < (STATE.seasonNumber || 1)) return;
     try { adoptState(incoming, stamp); selectView(currentView); } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
-    }, 400);
+  }
+  window.addEventListener('storage', (e) => {
+    if (READ_ONLY) return;
+    if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
+    clearTimeout(adoptTimer);
+    adoptTimer = setTimeout(adoptFromStorage, 400);
   });
+  // Safety nets for windows that are in the background or off-screen: Chrome
+  // throttles their timers and can drop events, so a window also checks for a
+  // newer save every couple of seconds (just a tiny key read), and catches up
+  // the moment it's brought to the front.
+  setInterval(adoptFromStorage, 2000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { adoptFromStorage(); flushLiveRender(); } });
+  window.addEventListener('focus', () => { adoptFromStorage(); flushLiveRender(); });
 
   // ---------------- live hole sync between tabs ----------------
   // Scores are only saved to storage once a round is complete, so a
@@ -3695,24 +3703,49 @@
       setHoleInState(m.tKey, m.n, m.name, m.idx, m.v);
       liveOverlay.set([m.tKey, m.n, m.name, m.idx].join('|'), m);
       liveActiveTKey = m.tKey;
+      liveDirtyTKey = m.tKey;
+      liveMsgCount++; updateSyncLabel();
       clearTimeout(liveRenderTimer);
-      liveRenderTimer = setTimeout(() => {
-        try {
-          if (currentView === 'dice') renderLiveBoard();   // scoreboard only — keeps the dice results on screen
-          else if (currentView.startsWith('round')) {
-            // Score-entry screen in this tab: redraw its table only if the
-            // tournament shown is the one being scored elsewhere and nobody
-            // is typing into a box here (so typing is never disturbed).
-            const n = parseInt(currentView.replace('round', ''), 10);
-            const shown = STATE.roundSelections['r' + n];
-            const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('hole-input');
-            if (shown === m.tKey && !typing && !unsavedScoreEntry) renderRoundBody(currentView, n, shown);
-          }
-          else if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) selectView(currentView);
-        } catch (err) {}
-      }, 250);
+      liveRenderTimer = setTimeout(flushLiveRender, 250);
     };
   }
+  let liveDirtyTKey = null;
+  let liveMsgCount = 0;
+  function flushLiveRender() {
+    const tKey = liveDirtyTKey;
+    if (!tKey) return;
+    liveDirtyTKey = null;
+    try {
+      if (currentView === 'dice') renderLiveBoard();   // scoreboard only — keeps the dice results on screen
+      else if (currentView.startsWith('round')) {
+        // Score-entry screen in this tab: redraw its table only if the
+        // tournament shown is the one being scored elsewhere and nobody
+        // is typing into a box here (so typing is never disturbed).
+        const n = parseInt(currentView.replace('round', ''), 10);
+        const shown = STATE.roundSelections['r' + n];
+        const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('hole-input');
+        if (shown === tKey && !typing && !unsavedScoreEntry) renderRoundBody(currentView, n, shown);
+      }
+      else if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) selectView(currentView);
+    } catch (err) {}
+  }
+
+  // Small label under the menu: which build this window is running, and
+  // whether live updates from other windows are arriving — so a window that
+  // is still on an older copy of the page (needs a reload) is obvious.
+  const BUILD_LABEL = 'build 10 Dec c';
+  function updateSyncLabel() {
+    let el = document.getElementById('sync-label');
+    if (!el) {
+      const nav = document.querySelector('nav') || document.body;
+      el = document.createElement('div');
+      el.id = 'sync-label';
+      el.style.cssText = 'margin:14px 10px 0;font:0.66rem "IBM Plex Mono",monospace;opacity:0.6;line-height:1.5;';
+      nav.appendChild(el);
+    }
+    el.textContent = BUILD_LABEL + (liveChannel ? ' · live link on' : ' · live link unavailable') + (liveMsgCount ? ' · ' + liveMsgCount + ' live scores received' : '');
+  }
+  updateSyncLabel();
 
   // ---------------- automatic safety snapshots ----------------
   // Taken every time a round or tournament is locked: a "latest" copy, and a

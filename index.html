@@ -2425,6 +2425,7 @@
           const holes = holesFor(input.dataset.player);
           holes[input.dataset.hole] = v;
           if (!READ_ONLY) unsavedScoreEntry = true;
+          liveBroadcastHole(tKey, n, input.dataset.player, parseInt(input.dataset.hole, 10), v); // other tabs' leaderboards follow live
           // Live-update just this row's total + the lock button, without a full re-render (keeps focus/scroll steady).
           const tr = input.closest('tr');
           const totalCell = tr.querySelector('td:last-child');
@@ -3587,6 +3588,7 @@
     if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
     myStamp = stamp === undefined ? revStamp() : stamp;
     resyncDerivedState();
+    reapplyLiveOverlay();
   }
   // Another tab saved: pull the CURRENT storage (never a possibly delayed
   // event snapshot) and adopt it, so split-view tabs stay in step live.
@@ -3607,6 +3609,49 @@
     try { adoptState(incoming, stamp); selectView(currentView); } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
     }, 400);
   });
+
+  // ---------------- live hole sync between tabs ----------------
+  // Scores are only saved to storage once a round is complete, so a
+  // leaderboard open in another tab would otherwise sit still while a round
+  // is being filled in. Each hole typed is therefore also sent to the other
+  // tabs as a tiny message (one hole — nothing is written to storage); they
+  // apply it to their in-memory scores and redraw whatever leaderboard or
+  // standings they're showing. Holes not yet saved are remembered and
+  // re-applied if a save from elsewhere is adopted before the round
+  // completes.
+  const liveChannel = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel(STORAGE_KEY + ':live') : null;
+  const liveOverlay = new Map();
+  let liveRenderTimer = null;
+  function setHoleInState(tKey, n, name, idx, v) {
+    const sc = STATE.scores[tKey] || (STATE.scores[tKey] = {});
+    const rd = sc['r' + n] || (sc['r' + n] = {});
+    let arr = rd[name];
+    if (!Array.isArray(arr) || arr.length !== 18) arr = rd[name] = new Array(18).fill(null);
+    arr[idx] = v;
+  }
+  function liveBroadcastHole(tKey, n, name, idx, v) {
+    if (liveChannel && !READ_ONLY) liveChannel.postMessage({ from: TAB_ID, tKey, n, name, idx, v });
+  }
+  function reapplyLiveOverlay() {
+    liveOverlay.forEach((m, key) => {
+      const stored = STATE.scores[m.tKey] && STATE.scores[m.tKey]['r' + m.n] && STATE.scores[m.tKey]['r' + m.n][m.name];
+      if (Array.isArray(stored) && stored[m.idx] !== null && stored[m.idx] !== undefined) { liveOverlay.delete(key); return; } // already saved
+      setHoleInState(m.tKey, m.n, m.name, m.idx, m.v);
+    });
+  }
+  if (liveChannel) {
+    liveChannel.onmessage = (e) => {
+      const m = e.data;
+      if (!m || m.from === TAB_ID || !byKey[m.tKey]) return;
+      setHoleInState(m.tKey, m.n, m.name, m.idx, m.v);
+      liveOverlay.set([m.tKey, m.n, m.name, m.idx].join('|'), m);
+      clearTimeout(liveRenderTimer);
+      liveRenderTimer = setTimeout(() => {
+        // Never redraw a score-entry screen (it would disturb typing there).
+        if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) { try { selectView(currentView); } catch (err) {} }
+      }, 250);
+    };
+  }
 
   // ---------------- automatic safety snapshots ----------------
   // Taken every time a round or tournament is locked: a "latest" copy, and a

@@ -2355,7 +2355,7 @@
         });
         lockRow.appendChild(btn);
         if (!btn.disabled) lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Every hole for every player in the round is filled in — ready to lock.</span>');
-        else lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Fill in all 18 holes for everyone playing this round to enable this. Scores are saved automatically once the round is complete.</span>');
+        else lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Fill in all 18 holes for everyone playing this round to enable this. Scores are saved automatically a few seconds after you stop typing.</span>');
       }
 
       let rows = t.field.map((p) => ({ p, fieldPos: (startOrderIndex.get(p.name) || 0) + 1, total: thruTotal(p.name), posLabel: null }));
@@ -2436,7 +2436,12 @@
           if (lockBtn) lockBtn.disabled = !roundDone;
           // Saved once, the moment the round is complete — not while it's
           // still being filled in (that's what made entry feel heavy).
+          // Saved the moment the round is complete, or — so a long round that
+          // is entered over time is never lost — a few seconds after typing
+          // pauses (one write, never while keys are still going in).
+          clearTimeout(window.__idleSaveTimer);
           if (roundDone) saveState();
+          else if (!READ_ONLY) window.__idleSaveTimer = setTimeout(() => { if (unsavedScoreEntry) saveState(); }, 4000);
           if (currentView === 'lb-' + tKey) renderLeaderboard(tKey);
         });
       });

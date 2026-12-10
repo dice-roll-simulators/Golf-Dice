@@ -3645,13 +3645,45 @@
   // scores are being typed here (they'd be replaced) — anything newer in
   // storage is merged in at this tab's next save instead.
   let adoptTimer = null;
+  // What a score-entry screen actually shows (tournament picked, its scores,
+  // lock state) — used to tell whether a save from elsewhere changes it.
+  function entryScreenSignature() {
+    if (!currentView.startsWith('round')) return null;
+    const n = parseInt(currentView.replace('round', ''), 10);
+    const tKey = STATE.roundSelections['r' + n];
+    return JSON.stringify([tKey, tKey && STATE.scores[tKey] && STATE.scores[tKey]['r' + n], tKey && STATE.roundLocked[tKey]]);
+  }
+  // Redraw without moving anything: keeps the page's scroll position, the
+  // scroll position inside each table, and the score box being typed in.
+  function softRender(fn) {
+    const view = document.querySelector('.view.active');
+    const x = window.scrollX, y = window.scrollY;
+    const keep = view ? Array.from(view.querySelectorAll('.table-wrap, .bracket')).map(w => [w.scrollTop, w.scrollLeft]) : [];
+    const a = document.activeElement;
+    const focus = a && a.classList && a.classList.contains('hole-input') ? { p: a.dataset.player, h: a.dataset.hole } : null;
+    fn();
+    const v2 = document.querySelector('.view.active');
+    if (v2) Array.from(v2.querySelectorAll('.table-wrap, .bracket')).forEach((w, i) => { if (keep[i]) { w.scrollTop = keep[i][0]; w.scrollLeft = keep[i][1]; } });
+    window.scrollTo(x, y);
+    if (focus && v2) {
+      const el = Array.from(v2.querySelectorAll('.hole-input')).find(i => i.dataset.player === focus.p && i.dataset.hole === focus.h);
+      if (el) el.focus({ preventScroll: true });
+    }
+  }
   function adoptFromStorage() {
     if (READ_ONLY || unsavedScoreEntry) return;
     const stamp = revStamp();
     if (!stamp || stamp === myStamp) return;
     let incoming; try { incoming = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (err) { return; }
     if (!incoming || (incoming.seasonNumber || 1) < (STATE.seasonNumber || 1)) return;
-    try { adoptState(incoming, stamp); selectView(currentView); } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
+    try {
+      const before = entryScreenSignature();
+      adoptState(incoming, stamp);
+      // A save from another window (a dice roll, say) that doesn't change
+      // what a score-entry screen shows must not touch that screen at all.
+      if (before !== null && entryScreenSignature() === before) return;
+      softRender(() => selectView(currentView));
+    } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
   }
   window.addEventListener('storage', (e) => {
     if (READ_ONLY) return;
@@ -3724,16 +3756,16 @@
         const n = parseInt(currentView.replace('round', ''), 10);
         const shown = STATE.roundSelections['r' + n];
         const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('hole-input');
-        if (shown === tKey && !typing && !unsavedScoreEntry) renderRoundBody(currentView, n, shown);
+        if (shown === tKey && !typing && !unsavedScoreEntry) softRender(() => renderRoundBody(currentView, n, shown));
       }
-      else if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) selectView(currentView);
+      else if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) softRender(() => selectView(currentView));
     } catch (err) {}
   }
 
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 10 Dec c';
+  const BUILD_LABEL = 'build 10 Dec d';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {

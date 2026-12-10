@@ -2040,7 +2040,8 @@
     const el = viewContainer('dice');
     el.innerHTML = `<div class="view-head"><h2>Dice</h2><div class="meta">4 dice &middot; roll to resolve a shot</div></div>
       <p class="view-note">Roll a die to get an outcome, then key the resulting score into the matching player's round in the Score Entry tabs. Each die's face distribution is shown below its roll button.</p>
-      <div class="dice-grid" id="dice-grid"></div>`;
+      <div class="dice-grid" id="dice-grid"></div>
+      <div id="live-board"></div>`;
     const grid = el.querySelector('#dice-grid');
     DICE.forEach(die => {
       const card = document.createElement('div');
@@ -2053,10 +2054,51 @@
         <div class="die-log" id="log-${die.id}"></div>`;
       grid.appendChild(card);
       renderDieLog(die.id);
+      // A redraw (e.g. when another tab saves) must not wipe the last roll.
+      if (lastDieFace[die.id]) {
+        const r = card.querySelector('.die-result');
+        r.textContent = FACE_LABEL[lastDieFace[die.id]];
+        r.className = 'die-result ' + lastDieFace[die.id];
+      }
     });
     grid.querySelectorAll('.die-roll-btn').forEach(btn => {
       btn.addEventListener('click', () => rollDie(btn.dataset.die));
     });
+    renderLiveBoard();
+  }
+  const lastDieFace = {};
+  let liveActiveTKey = null;
+
+  // Live scoreboard under the dice: the tournament currently being scored
+  // (it has scores in but isn't locked yet), top 10 by total, updated in
+  // place whenever scores change here or in another tab.
+  function renderLiveBoard() {
+    const host = document.getElementById('live-board');
+    if (!host) return;
+    const hasScores = (tKey) => { const sc = STATE.scores[tKey]; return !!sc && [1, 2, 3, 4].some(n => sc['r' + n] && Object.values(sc['r' + n]).some(v => Array.isArray(v) ? v.some(h => h !== null && h !== undefined) : v !== null && v !== undefined)); };
+    let tKey = null;
+    if (liveActiveTKey && byKey[liveActiveTKey] && hasScores(liveActiveTKey) && !isTournamentLocked(liveActiveTKey)) tKey = liveActiveTKey;
+    else {
+      const live = DATA.tournaments.filter(t => t.field && t.field.length && !isTournamentLocked(t.key) && hasScores(t.key));
+      if (live.length) tKey = live[live.length - 1].key;
+    }
+    if (!tKey) { host.innerHTML = ''; return; }
+    const t = byKey[tKey];
+    const rows = [];
+    t.field.forEach(p => {
+      const infos = [1, 2, 3, 4].map(n => liveRoundValue(tKey, n, p.name));
+      const played = infos.filter(v => v !== null);
+      if (!played.length) return;
+      let prog = null;
+      for (let i = 3; i >= 0; i--) if (infos[i]) { prog = infos[i]; prog.round = i + 1; break; }
+      rows.push({ name: p.name, ctry: p.country || p.ctry || '', total: played.reduce((a, r) => a + r.sum, 0), prog });
+    });
+    rows.sort((a, b) => a.total - b.total);
+    let pos = 0;
+    rows.forEach((r, i) => { if (i === 0 || r.total !== rows[i - 1].total) pos = i + 1; r.pos = pos; r.tied = rows.filter(x => x.total === r.total).length > 1; });
+    const top = rows.slice(0, 10).map(r => `<tr><td>${r.tied ? 'T' : ''}${r.pos}</td><td>${r.name}</td><td>${fmtToPar(r.total)}</td><td>${r.prog ? 'R' + r.prog.round + (r.prog.complete ? ' F' : ' &middot; ' + r.prog.holesPlayed + '/18') : ''}</td></tr>`).join('');
+    host.innerHTML = `<div class="view-head" style="margin-top:28px;"><h2>${t.name}</h2><div class="meta">live scoreboard &middot; ${rows.length} player${rows.length === 1 ? '' : 's'} with scores</div></div>
+      <div class="table-wrap"><table><thead><tr><th>Pos.</th><th>Player</th><th>Total</th><th>Round</th></tr></thead><tbody>${top}</tbody></table></div>`;
   }
   function renderDieLog(dieId) {
     const el = document.getElementById('log-' + dieId);
@@ -2069,6 +2111,7 @@
     STATE.diceLog[dieId].push(face);
     if (STATE.diceLog[dieId].length > 200) STATE.diceLog[dieId].shift();
     saveState();
+    lastDieFace[dieId] = face;
     const resultEl = document.getElementById('result-' + dieId);
     resultEl.textContent = FACE_LABEL[face];
     resultEl.className = 'die-result ' + face;
@@ -2425,6 +2468,7 @@
           const holes = holesFor(input.dataset.player);
           holes[input.dataset.hole] = v;
           if (!READ_ONLY) unsavedScoreEntry = true;
+          liveActiveTKey = tKey;
           liveBroadcastHole(tKey, n, input.dataset.player, parseInt(input.dataset.hole, 10), v); // other tabs' leaderboards follow live
           // Live-update just this row's total + the lock button, without a full re-render (keeps focus/scroll steady).
           const tr = input.closest('tr');
@@ -3650,10 +3694,22 @@
       if (!m || m.from === TAB_ID || !byKey[m.tKey]) return;
       setHoleInState(m.tKey, m.n, m.name, m.idx, m.v);
       liveOverlay.set([m.tKey, m.n, m.name, m.idx].join('|'), m);
+      liveActiveTKey = m.tKey;
       clearTimeout(liveRenderTimer);
       liveRenderTimer = setTimeout(() => {
-        // Never redraw a score-entry screen (it would disturb typing there).
-        if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) { try { selectView(currentView); } catch (err) {} }
+        try {
+          if (currentView === 'dice') renderLiveBoard();   // scoreboard only — keeps the dice results on screen
+          else if (currentView.startsWith('round')) {
+            // Score-entry screen in this tab: redraw its table only if the
+            // tournament shown is the one being scored elsewhere and nobody
+            // is typing into a box here (so typing is never disturbed).
+            const n = parseInt(currentView.replace('round', ''), 10);
+            const shown = STATE.roundSelections['r' + n];
+            const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('hole-input');
+            if (shown === m.tKey && !typing && !unsavedScoreEntry) renderRoundBody(currentView, n, shown);
+          }
+          else if (/^(lb-|champpoints|worldranking|challenger)/.test(currentView)) selectView(currentView);
+        } catch (err) {}
       }, 250);
     };
   }

@@ -311,6 +311,10 @@
         });
       });
     });
+    // Dice history: the window that rolled last has the true history (every
+    // roll stamps it), so a save from a window holding an older copy must
+    // never overwrite it — the newer one wins.
+    if ((s.diceStamp || 0) > (STATE.diceStamp || 0) && s.diceLog) { STATE.diceLog = s.diceLog; STATE.diceStamp = s.diceStamp; }
     Object.entries(s.roundLocked || {}).forEach(([k, rl]) => { STATE.roundLocked[k] = Object.assign({}, rl, STATE.roundLocked[k] || {}); });
     Object.entries(s.majorFields || {}).forEach(([k, v]) => { if (!STATE.majorFields[k]) STATE.majorFields[k] = v; });
     Object.entries(s.playoffs || {}).forEach(([k, v]) => { if (!STATE.playoffs[k]) STATE.playoffs[k] = v; });
@@ -2038,6 +2042,13 @@
   // ---------------- dice view ----------------
   function renderDice() {
     const el = viewContainer('dice');
+    // Rolls made in another window arrive with a save: show that window's
+    // latest roll as the current one, so the big result always matches the
+    // history listed beneath it.
+    if (STATE.diceStamp !== shownDiceStamp) {
+      shownDiceStamp = STATE.diceStamp;
+      DICE.forEach(d => { const log = STATE.diceLog[d.id]; if (log && log.length) lastDieFace[d.id] = log[log.length - 1]; });
+    }
     el.innerHTML = `<div class="view-head"><h2>Dice</h2><div class="meta">4 dice &middot; roll to resolve a shot</div></div>
       <p class="view-note">Roll a die to get an outcome, then key the resulting score into the matching player's round in the Score Entry tabs. Each die's face distribution is shown below its roll button.</p>
       <div class="dice-grid" id="dice-grid"></div>
@@ -2067,6 +2078,7 @@
     renderLiveBoard();
   }
   const lastDieFace = {};
+  let shownDiceStamp = STATE.diceStamp;
   let liveActiveTKey = null;
 
   // Live scoreboard under the dice: the tournament currently being scored
@@ -2110,6 +2122,8 @@
     const face = bag[Math.floor(Math.random() * bag.length)];
     STATE.diceLog[dieId].push(face);
     if (STATE.diceLog[dieId].length > 200) STATE.diceLog[dieId].shift();
+    STATE.diceStamp = Math.max(Date.now(), (STATE.diceStamp || 0) + 1);
+    shownDiceStamp = STATE.diceStamp;
     saveState();
     lastDieFace[dieId] = face;
     const resultEl = document.getElementById('result-' + dieId);
@@ -3765,7 +3779,7 @@
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 10 Dec d';
+  const BUILD_LABEL = 'build 10 Dec e';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {

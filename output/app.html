@@ -257,6 +257,36 @@
     if (saved) STATE = Object.assign(defaultState(), JSON.parse(saved));
   } catch (e) {}
 
+  // ---------------- dice history (kept apart from the main save) ----------------
+  // Each die's roll history lives in its OWN tiny storage entry, written only
+  // when that die is rolled. The big game save never decides what the dice
+  // history is — so a score autosave (from this or any other window) can
+  // never overwrite, race or roll back a roll. Whatever copy of the history
+  // the main save carries is replaced by these entries whenever it's loaded
+  // or about to be written.
+  const DICE_KEY = STORAGE_KEY + ':dice:';
+  function syncDiceFromKey() {
+    let changed = false;
+    Object.keys(STATE.diceLog).forEach(id => {
+      try {
+        const raw = localStorage.getItem(DICE_KEY + id);
+        if (!raw) return;
+        const o = JSON.parse(raw);
+        const mine = (STATE.diceStamps && STATE.diceStamps[id]) || 0;
+        if (o && o.stamp > mine && Array.isArray(o.log)) {
+          STATE.diceLog[id] = o.log;
+          (STATE.diceStamps || (STATE.diceStamps = {}))[id] = o.stamp;
+          changed = true;
+        }
+      } catch (e) {}
+    });
+    return changed;
+  }
+  function writeDie(id) {
+    try { localStorage.setItem(DICE_KEY + id, JSON.stringify({ stamp: STATE.diceStamps[id], log: STATE.diceLog[id] })); } catch (e) {}
+  }
+  syncDiceFromKey();
+
   // ---------------- multi-tab-safe saving ----------------
   // Every browser tab keeps its OWN copy of the save in memory and used to
   // write that whole copy over the stored one on every save. With two tabs
@@ -287,6 +317,7 @@
     if (unsavedScoreEntry && !READ_ONLY) { e.preventDefault(); e.returnValue = ''; }
   });
   function writeState() {
+    syncDiceFromKey(); // the main save always carries the latest dice history
     const rev = Math.max(stampRev(revStamp()), STATE._rev || 0) + 1;
     const stamp = rev + ':' + TAB_ID;
     STATE._rev = rev;
@@ -314,7 +345,13 @@
     // Dice history: the window that rolled last has the true history (every
     // roll stamps it), so a save from a window holding an older copy must
     // never overwrite it — the newer one wins.
-    if ((s.diceStamp || 0) > (STATE.diceStamp || 0) && s.diceLog) { STATE.diceLog = s.diceLog; STATE.diceStamp = s.diceStamp; }
+    Object.keys(s.diceLog || {}).forEach(id => {
+      const theirs = (s.diceStamps || {})[id] || 0;
+      if (theirs > ((STATE.diceStamps || {})[id] || 0) && Array.isArray(s.diceLog[id])) {
+        STATE.diceLog[id] = s.diceLog[id];
+        (STATE.diceStamps || (STATE.diceStamps = {}))[id] = theirs;
+      }
+    });
     Object.entries(s.roundLocked || {}).forEach(([k, rl]) => { STATE.roundLocked[k] = Object.assign({}, rl, STATE.roundLocked[k] || {}); });
     Object.entries(s.majorFields || {}).forEach(([k, v]) => { if (!STATE.majorFields[k]) STATE.majorFields[k] = v; });
     Object.entries(s.playoffs || {}).forEach(([k, v]) => { if (!STATE.playoffs[k]) STATE.playoffs[k] = v; });
@@ -2045,10 +2082,14 @@
     // Rolls made in another window arrive with a save: show that window's
     // latest roll as the current one, so the big result always matches the
     // history listed beneath it.
-    if (STATE.diceStamp !== shownDiceStamp) {
-      shownDiceStamp = STATE.diceStamp;
-      DICE.forEach(d => { const log = STATE.diceLog[d.id]; if (log && log.length) lastDieFace[d.id] = log[log.length - 1]; });
-    }
+    syncDiceFromKey();
+    DICE.forEach(d => {
+      const st = (STATE.diceStamps || {})[d.id];
+      if (st !== shownDiceStamps[d.id]) {
+        shownDiceStamps[d.id] = st;
+        const log = STATE.diceLog[d.id]; if (log && log.length) lastDieFace[d.id] = log[log.length - 1];
+      }
+    });
     el.innerHTML = `<div class="view-head"><h2>Dice</h2><div class="meta">4 dice &middot; roll to resolve a shot</div></div>
       <p class="view-note">Roll a die to get an outcome, then key the resulting score into the matching player's round in the Score Entry tabs. Each die's face distribution is shown below its roll button.</p>
       <div class="dice-grid" id="dice-grid"></div>
@@ -2078,8 +2119,25 @@
     renderLiveBoard();
   }
   const lastDieFace = {};
-  let shownDiceStamp = STATE.diceStamp;
+  const shownDiceStamps = Object.assign({}, STATE.diceStamps);
   let liveActiveTKey = null;
+  // A roll made in another window: pick it up from the dice entries and show
+  // it (current roll + history) in place, without redrawing anything else.
+  function checkDiceFromOtherWindows() {
+    if (!syncDiceFromKey()) return;
+    DICE.forEach(d => {
+      const st = STATE.diceStamps[d.id];
+      if (st === shownDiceStamps[d.id]) return;
+      shownDiceStamps[d.id] = st;
+      const log = STATE.diceLog[d.id];
+      if (log.length) {
+        lastDieFace[d.id] = log[log.length - 1];
+        const r = document.getElementById('result-' + d.id);
+        if (r) { r.textContent = FACE_LABEL[lastDieFace[d.id]]; r.className = 'die-result ' + lastDieFace[d.id]; }
+      }
+      renderDieLog(d.id);
+    });
+  }
 
   // Live scoreboard under the dice: the tournament currently being scored
   // (it has scores in but isn't locked yet), top 10 by total, updated in
@@ -2120,11 +2178,14 @@
   function rollDie(dieId) {
     const bag = DICE_BAGS[dieId];
     const face = bag[Math.floor(Math.random() * bag.length)];
+    syncDiceFromKey(); // append to the true latest history, even if another window just rolled
     STATE.diceLog[dieId].push(face);
     if (STATE.diceLog[dieId].length > 200) STATE.diceLog[dieId].shift();
-    STATE.diceStamp = Math.max(Date.now(), (STATE.diceStamp || 0) + 1);
-    shownDiceStamp = STATE.diceStamp;
-    saveState();
+    (STATE.diceStamps || (STATE.diceStamps = {}))[dieId] = Math.max(Date.now(), (STATE.diceStamps[dieId] || 0) + 1);
+    shownDiceStamps[dieId] = STATE.diceStamps[dieId];
+    // Only this die's own tiny entry is written — never the big game save,
+    // so nothing else that's saving can race or overwrite a roll.
+    if (!READ_ONLY) writeDie(dieId);
     lastDieFace[dieId] = face;
     const resultEl = document.getElementById('result-' + dieId);
     resultEl.textContent = FACE_LABEL[face];
@@ -3650,6 +3711,7 @@
     if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
     if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
     myStamp = stamp === undefined ? revStamp() : stamp;
+    syncDiceFromKey(); // the dice entries, not the incoming save, are the truth for rolls
     resyncDerivedState();
     reapplyLiveOverlay();
   }
@@ -3700,6 +3762,7 @@
     } catch (err) { console.error('Fairway Draft Board: could not adopt the save from another tab', err); }
   }
   window.addEventListener('storage', (e) => {
+    if (e.key && e.key.startsWith(DICE_KEY)) { checkDiceFromOtherWindows(); return; } // a roll elsewhere: instant, no debounce
     if (READ_ONLY) return;
     if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
     clearTimeout(adoptTimer);
@@ -3709,9 +3772,9 @@
   // throttles their timers and can drop events, so a window also checks for a
   // newer save every couple of seconds (just a tiny key read), and catches up
   // the moment it's brought to the front.
-  setInterval(adoptFromStorage, 2000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { adoptFromStorage(); flushLiveRender(); } });
-  window.addEventListener('focus', () => { adoptFromStorage(); flushLiveRender(); });
+  setInterval(() => { adoptFromStorage(); checkDiceFromOtherWindows(); }, 2000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { adoptFromStorage(); checkDiceFromOtherWindows(); flushLiveRender(); } });
+  window.addEventListener('focus', () => { adoptFromStorage(); checkDiceFromOtherWindows(); flushLiveRender(); });
 
   // ---------------- live hole sync between tabs ----------------
   // Scores are only saved to storage once a round is complete, so a
@@ -3779,7 +3842,7 @@
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 10 Dec e';
+  const BUILD_LABEL = 'build 10 Dec f';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {
@@ -3835,6 +3898,8 @@
     if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
     if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
     myStamp = revStamp(); // deliberate overwrite, not a stale tab's save
+    // The restored history is the one to keep: stamp it newest and store it.
+    Object.keys(STATE.diceLog).forEach(id => { (STATE.diceStamps || (STATE.diceStamps = {}))[id] = Date.now(); if (!READ_ONLY) writeDie(id); });
     resyncDerivedState();
     saveState();
     checkChallengerTriggers();

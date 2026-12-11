@@ -287,6 +287,106 @@
   }
   syncDiceFromKey();
 
+  // ---------------- score entries (kept apart from the main save) ----------------
+  // The main save is large (hundreds of KB), and browsers limit how much a
+  // page may write to disk and how often, silently DELAYING anything beyond
+  // that — so autosaving the whole game while scores were typed in let the
+  // disk copy fall far behind the screen, and a restart lost the difference.
+  // Each tournament round's scores are therefore stored in their own small
+  // entry (a few KB), written within a second of typing, and folded back into
+  // the main save whenever that is loaded or written.
+  const SC_KEY = STORAGE_KEY + ':sc:';
+  const scKey = (tKey, n) => SC_KEY + tKey + ':' + n;
+  let unsavedScoreEntry = false;
+  const dirtyScoreRounds = new Set();
+  const seenScoreHead = {};
+  // Merge one stored round into STATE: it only ever FILLS holes this window
+  // doesn't have, unless the stored copy is newer and nothing is being typed
+  // here (then a changed hole takes the stored value).
+  function mergeScoreEntry(tKey, n, payload, preferPayload) {
+    if (!payload || !payload.d || (payload.s || 1) !== (STATE.seasonNumber || 1)) return false;
+    const sc = STATE.scores[tKey] || (STATE.scores[tKey] = {});
+    const rd = sc['r' + n] || (sc['r' + n] = {});
+    let changed = false;
+    Object.entries(payload.d).forEach(([name, v]) => {
+      const cur = rd[name];
+      if (cur === undefined || cur === null) { rd[name] = Array.isArray(v) ? v.slice() : v; changed = true; return; }
+      if (!Array.isArray(v) || !Array.isArray(cur) || cur.length !== v.length) return;
+      cur.forEach((c, i) => {
+        if (v[i] === null || v[i] === undefined) return;
+        if (c === null || c === undefined || (preferPayload && c !== v[i])) { cur[i] = v[i]; changed = true; }
+      });
+    });
+    return changed;
+  }
+  // Read every stored round entry into STATE; returns which rounds changed.
+  function syncScoresFromKeys(force) {
+    const changed = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(SC_KEY)) continue;
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const head = raw.length + ':' + raw.slice(0, 40);
+        if (!force && seenScoreHead[k] === head) continue; // unchanged since last looked at
+        seenScoreHead[k] = head;
+        const rest = k.slice(SC_KEY.length).split(':');
+        const tKey = rest[0], n = parseInt(rest[1], 10);
+        let payload; try { payload = JSON.parse(raw); } catch (e) { continue; }
+        if (!payload) continue;
+        const stamps = STATE.scoreStamps || (STATE.scoreStamps = {});
+        const id = tKey + ':' + n;
+        const newer = (payload.t || 0) > (stamps[id] || 0);
+        if (mergeScoreEntry(tKey, n, payload, newer && !unsavedScoreEntry)) changed.push({ tKey, n });
+        if (newer) stamps[id] = payload.t;
+      }
+    } catch (e) {}
+    return changed;
+  }
+  function writeScoreEntry(tKey, n) {
+    if (READ_ONLY) return true;
+    const rd = STATE.scores[tKey] && STATE.scores[tKey]['r' + n];
+    if (!rd) return true;
+    try {
+      // fold in whatever another window has stored for this round first, so
+      // its holes are never dropped by this write
+      const raw = localStorage.getItem(scKey(tKey, n));
+      if (raw) mergeScoreEntry(tKey, n, JSON.parse(raw), false);
+      const stamps = STATE.scoreStamps || (STATE.scoreStamps = {});
+      const id = tKey + ':' + n;
+      stamps[id] = Math.max(Date.now(), (stamps[id] || 0) + 1);
+      const d = {};
+      Object.entries(rd).forEach(([name, v]) => { if (!Array.isArray(v) || v.some(h => h !== null && h !== undefined)) d[name] = v; });
+      const text = JSON.stringify({ s: STATE.seasonNumber || 1, t: stamps[id], d });
+      localStorage.setItem(scKey(tKey, n), text);
+      seenScoreHead[scKey(tKey, n)] = text.length + ':' + text.slice(0, 40);
+      return true;
+    } catch (e) { return false; }
+  }
+  // Write every round with typed-but-unsaved holes (tiny writes). Falls back
+  // to a full save only if the small write itself fails.
+  function flushDirtyScores() {
+    if (!dirtyScoreRounds.size) { unsavedScoreEntry = false; return; }
+    let ok = true;
+    dirtyScoreRounds.forEach(id => { const p = id.split(':'); if (!writeScoreEntry(p[0], parseInt(p[1], 10))) ok = false; });
+    dirtyScoreRounds.clear();
+    unsavedScoreEntry = false;
+    if (!ok) saveState();
+  }
+  function removeScoreEntries(tKey) {
+    if (READ_ONLY) return;
+    try {
+      const del = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(SC_KEY) && (!tKey || k.startsWith(SC_KEY + tKey + ':'))) del.push(k);
+      }
+      del.forEach(k => { localStorage.removeItem(k); delete seenScoreHead[k]; });
+    } catch (e) {}
+  }
+  syncScoresFromKeys(true);
+
   // ---------------- multi-tab-safe saving ----------------
   // Every browser tab keeps its OWN copy of the save in memory and used to
   // write that whole copy over the stored one on every save. With two tabs
@@ -309,15 +409,15 @@
   function stampRev(stamp) { return parseInt(String(stamp).split(':')[0], 10) || 0; }
   let myStamp = revStamp();
   let reconciling = false;
-  // Hole scores typed into a round that isn't finished yet live in memory
-  // only — the whole game is saved once the round is complete (every hole
-  // filled in), not on every keystroke. This flag marks that window.
-  let unsavedScoreEntry = false;
-  window.addEventListener('beforeunload', (e) => {
-    if (unsavedScoreEntry && !READ_ONLY) { e.preventDefault(); e.returnValue = ''; }
-  });
+  // Typed holes are written to their small round entries within a second
+  // (see above); these make sure that happens even if the page is closed,
+  // hidden or the laptop is about to sleep or restart.
+  window.addEventListener('beforeunload', () => { flushDirtyScores(); });
+  window.addEventListener('pagehide', () => { flushDirtyScores(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushDirtyScores(); });
   function writeState() {
     syncDiceFromKey(); // the main save always carries the latest dice history
+    syncScoresFromKeys(true); // ...and every stored round entry
     const rev = Math.max(stampRev(revStamp()), STATE._rev || 0) + 1;
     const stamp = rev + ':' + TAB_ID;
     STATE._rev = rev;
@@ -325,6 +425,7 @@
     localStorage.setItem(REV_KEY, stamp);
     myStamp = stamp;
     unsavedScoreEntry = false;
+    dirtyScoreRounds.clear(); // everything in memory is now in the main save too
   }
   // Pull anything another tab saved that this one hasn't seen into memory —
   // only ever ADDING missing entries, never discarding this tab's own.
@@ -1284,6 +1385,8 @@
 
     // Reset every season-scoped piece of state.
     STATE.scores = {};
+    STATE.scoreStamps = {};
+    removeScoreEntries();
     STATE.roundLocked = {};
     STATE.roundSelections = { r1: null, r2: null, r3: null, r4: null };
     STATE.challengerLog = [];
@@ -1692,6 +1795,7 @@
   // seeded/trial result can be removed before the season actually starts.
   function clearTournamentResults(tKey) {
     delete STATE.scores[tKey];
+    removeScoreEntries(tKey);
     delete STATE.roundLocked[tKey];
     const clIdx = STATE.challengerLog.indexOf(tKey);
     if (clIdx !== -1) STATE.challengerLog.splice(clIdx, 1);
@@ -2473,7 +2577,7 @@
         });
         lockRow.appendChild(btn);
         if (!btn.disabled) lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Every hole for every player in the round is filled in — ready to lock.</span>');
-        else lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Fill in all 18 holes for everyone playing this round to enable this. Scores are saved automatically a few seconds after you stop typing.</span>');
+        else lockRow.insertAdjacentHTML('beforeend', '<span class="view-note" style="margin:0;">Fill in all 18 holes for everyone playing this round to enable this. Scores are saved automatically as you go.</span>');
       }
 
       let rows = t.field.map((p) => ({ p, fieldPos: (startOrderIndex.get(p.name) || 0) + 1, total: thruTotal(p.name), posLabel: null }));
@@ -2555,12 +2659,14 @@
           if (lockBtn) lockBtn.disabled = !roundDone;
           // Saved once, the moment the round is complete — not while it's
           // still being filled in (that's what made entry feel heavy).
-          // Saved the moment the round is complete, or — so a long round that
-          // is entered over time is never lost — a few seconds after typing
-          // pauses (one write, never while keys are still going in).
+          // Saved straight away when the round is complete, otherwise within a
+          // second of typing pausing. Only THIS round's scores are written (a
+          // few KB), not the whole game, so it's quick and the disk copy stays
+          // right up to date.
           clearTimeout(window.__idleSaveTimer);
-          if (roundDone) saveState();
-          else if (!READ_ONLY) window.__idleSaveTimer = setTimeout(() => { if (unsavedScoreEntry) saveState(); }, 4000);
+          if (!READ_ONLY) dirtyScoreRounds.add(tKey + ':' + n);
+          if (roundDone) flushDirtyScores();
+          else if (!READ_ONLY) window.__idleSaveTimer = setTimeout(flushDirtyScores, 700);
           if (currentView === 'lb-' + tKey) renderLeaderboard(tKey);
         });
       });
@@ -3712,6 +3818,7 @@
     if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
     myStamp = stamp === undefined ? revStamp() : stamp;
     syncDiceFromKey(); // the dice entries, not the incoming save, are the truth for rolls
+    syncScoresFromKeys(true); // ...and stored round entries newer than the incoming save
     resyncDerivedState();
     reapplyLiveOverlay();
   }
@@ -3763,6 +3870,7 @@
   }
   window.addEventListener('storage', (e) => {
     if (e.key && e.key.startsWith(DICE_KEY)) { checkDiceFromOtherWindows(); return; } // a roll elsewhere: instant, no debounce
+    if (e.key && e.key.startsWith(SC_KEY)) { checkScoresFromOtherWindows(); return; }   // scores saved elsewhere
     if (READ_ONLY) return;
     if (e.key !== STORAGE_KEY && e.key !== REV_KEY) return;
     clearTimeout(adoptTimer);
@@ -3772,9 +3880,18 @@
   // throttles their timers and can drop events, so a window also checks for a
   // newer save every couple of seconds (just a tiny key read), and catches up
   // the moment it's brought to the front.
-  setInterval(() => { adoptFromStorage(); checkDiceFromOtherWindows(); }, 2000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { adoptFromStorage(); checkDiceFromOtherWindows(); flushLiveRender(); } });
-  window.addEventListener('focus', () => { adoptFromStorage(); checkDiceFromOtherWindows(); flushLiveRender(); });
+  // Scores another window saved: fold them in and redraw only what's showing
+  // (softly — see flushLiveRender).
+  function checkScoresFromOtherWindows() {
+    const ch = syncScoresFromKeys(false);
+    if (!ch.length) return;
+    liveActiveTKey = ch[ch.length - 1].tKey;
+    liveDirtyTKey = liveActiveTKey;
+    flushLiveRender();
+  }
+  setInterval(() => { adoptFromStorage(); checkDiceFromOtherWindows(); checkScoresFromOtherWindows(); }, 2000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { adoptFromStorage(); checkDiceFromOtherWindows(); checkScoresFromOtherWindows(); flushLiveRender(); } });
+  window.addEventListener('focus', () => { adoptFromStorage(); checkDiceFromOtherWindows(); checkScoresFromOtherWindows(); flushLiveRender(); });
 
   // ---------------- live hole sync between tabs ----------------
   // Scores are only saved to storage once a round is complete, so a
@@ -3842,7 +3959,7 @@
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 10 Dec f';
+  const BUILD_LABEL = 'build 11 Dec g';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {
@@ -3900,6 +4017,7 @@
     myStamp = revStamp(); // deliberate overwrite, not a stale tab's save
     // The restored history is the one to keep: stamp it newest and store it.
     Object.keys(STATE.diceLog).forEach(id => { (STATE.diceStamps || (STATE.diceStamps = {}))[id] = Date.now(); if (!READ_ONLY) writeDie(id); });
+    removeScoreEntries(); STATE.scoreStamps = {}; // the restored scores replace any stored round entries
     resyncDerivedState();
     saveState();
     checkChallengerTriggers();

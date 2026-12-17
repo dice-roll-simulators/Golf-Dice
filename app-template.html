@@ -251,10 +251,44 @@
       playerBirthYears: {}, lastSeasonSummary: null, seasonStartingOwgr: {}, seasonHistory: [], seasonExemptions: {},
     };
   }
+  // Players that were listed twice in the World Ranking under two spellings
+  // (the Challenger Series copy is the one renamed). Anything loaded from a
+  // save, backup, snapshot, another window or a stored score entry is passed
+  // through applyNameFixes so the old name never comes back — it is renamed
+  // in place everywhere it appears (as a value or as a key), keeping order.
+  const NAME_FIXES = new Map([['Nico Echavarría', 'Camilo Villegas']]);
+  function applyNameFixes(root) {
+    (function walk(x) {
+      if (!x || typeof x !== 'object') return;
+      if (Array.isArray(x)) {
+        for (let i = 0; i < x.length; i++) {
+          const v = x[i];
+          if (typeof v === 'string') { if (NAME_FIXES.has(v)) x[i] = NAME_FIXES.get(v); }
+          else walk(v);
+        }
+        return;
+      }
+      const keys = Object.keys(x);
+      if (keys.some(k => NAME_FIXES.has(k))) {
+        const entries = keys.map(k => [k, x[k]]);
+        keys.forEach(k => { delete x[k]; });
+        entries.forEach(([k, v]) => {
+          const nk = NAME_FIXES.has(k) ? NAME_FIXES.get(k) : k;
+          if (!(nk in x)) x[nk] = v;
+        });
+      }
+      Object.keys(x).forEach(k => {
+        const v = x[k];
+        if (typeof v === 'string') { if (NAME_FIXES.has(v)) x[k] = NAME_FIXES.get(v); }
+        else walk(v);
+      });
+    })(root);
+    return root;
+  }
   let STATE = defaultState();
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) STATE = Object.assign(defaultState(), JSON.parse(saved));
+    if (saved) STATE = Object.assign(defaultState(), applyNameFixes(JSON.parse(saved)));
   } catch (e) {}
 
   // ---------------- dice history (kept apart from the main save) ----------------
@@ -304,6 +338,7 @@
   // doesn't have, unless the stored copy is newer and nothing is being typed
   // here (then a changed hole takes the stored value).
   function mergeScoreEntry(tKey, n, payload, preferPayload) {
+    if (payload && payload.d) applyNameFixes(payload.d);
     if (!payload || !payload.d || (payload.s || 1) !== (STATE.seasonNumber || 1)) return false;
     const sc = STATE.scores[tKey] || (STATE.scores[tKey] = {});
     const rd = sc['r' + n] || (sc['r' + n] = {});
@@ -430,6 +465,7 @@
   // Pull anything another tab saved that this one hasn't seen into memory —
   // only ever ADDING missing entries, never discarding this tab's own.
   function mergeStoredIntoState(s) {
+    applyNameFixes(s);
     Object.entries(s.scores || {}).forEach(([k, rounds]) => {
       const mine = STATE.scores[k] || (STATE.scores[k] = {});
       ['r1', 'r2', 'r3', 'r4'].forEach(r => {
@@ -3813,7 +3849,7 @@
     ensureLastChanceFields();
   }
   function adoptState(parsed, stamp) {
-    STATE = Object.assign(defaultState(), parsed);
+    STATE = Object.assign(defaultState(), applyNameFixes(parsed));
     if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
     if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
     myStamp = stamp === undefined ? revStamp() : stamp;
@@ -3959,7 +3995,7 @@
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 11 Dec g';
+  const BUILD_LABEL = 'build 17 Dec a';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {
@@ -4011,7 +4047,7 @@
   // Swap in a whole saved state (backup file or safety snapshot) as an
   // intentional overwrite of the stored save.
   function applyRestoredState(parsed) {
-    STATE = Object.assign(defaultState(), parsed);
+    STATE = Object.assign(defaultState(), applyNameFixes(parsed));
     if (!STATE.currentRoster) STATE.currentRoster = JSON.parse(JSON.stringify(byKey.farmers.field));
     if (!STATE.currentDepthPool) STATE.currentDepthPool = JSON.parse(JSON.stringify(DATA.backgroundPool));
     myStamp = revStamp(); // deliberate overwrite, not a stale tab's save

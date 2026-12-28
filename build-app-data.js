@@ -9,6 +9,27 @@ const {
 } = require('./points');
 const sumHoles = (holes) => holes.reduce((a, b) => a + b, 0);
 
+// Refuse to build if a hand-entered player is too close to another one (see
+// namematch.js) — this is how the same golfer got listed twice before.
+{
+  const { makeNameIndex } = require('./namematch');
+  const listed = [...TOP_120, ...RANK_121_200, ...REAL_EXTRA].map((e) => e[0]);
+  const champions = [...new Set(Object.values(PAST_CHAMPIONS).flatMap((list) => list.map((r) => r[0])))];
+  const clashes = [];
+  const index = makeNameIndex();
+  listed.forEach((name, i) => {
+    const hit = listed.indexOf(name) < i ? name : index.clash(name);
+    if (hit) clashes.push(hit + ' / ' + name);
+    index.add(name);
+  });
+  champions.filter((name) => !listed.includes(name)).forEach((name) => {
+    const hit = index.clash(name);
+    if (hit) clashes.push(hit + ' / ' + name);
+    index.add(name);
+  });
+  if (clashes.length) throw new Error('Player names too close to each other: ' + clashes.join(', '));
+}
+
 const SEED = 20280101;
 const rng = makeRng(SEED);
 const YEAR = 2028;

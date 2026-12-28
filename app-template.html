@@ -208,6 +208,7 @@
 <div id="player-modal-root"></div>
 
 <script>
+__NAME_MATCH__
   const DATA = __APP_DATA__;
   const STORAGE_KEY = 'fairway-draft-board-2028-v1';
 
@@ -248,7 +249,7 @@
       // Championship roster / depth pool, since DATA itself is immutable
       // static JSON and can't carry a promoted/relegated roster across seasons.
       seasonNumber: 1, seasonYear: null, currentRoster: null, currentDepthPool: null,
-      playerBirthYears: {}, lastSeasonSummary: null, seasonStartingOwgr: {}, seasonHistory: [], seasonExemptions: {},
+      playerBirthYears: {}, lastSeasonSummary: null, seasonStartingOwgr: {}, seasonHistory: [], seasonExemptions: {}, usedNames: [],
     };
   }
   // Players that were listed twice in the World Ranking under two spellings
@@ -520,6 +521,7 @@
     Object.entries(s.challengerRefreshCounts || {}).forEach(([k, v]) => { STATE.challengerRefreshCounts[k] = Math.max(STATE.challengerRefreshCounts[k] || 0, v); });
     (s.challengerLog || []).forEach(k => { if (!STATE.challengerLog.includes(k)) STATE.challengerLog.push(k); });
     (s.completionLog || []).forEach(k => { if (!STATE.completionLog.includes(k)) STATE.completionLog.push(k); });
+    STATE.usedNames = Array.from(new Set([...(STATE.usedNames || []), ...(s.usedNames || [])]));
     const haveEvents = new Set(STATE.challengerResults.map(ev => ev.triggerKey));
     (s.challengerResults || []).forEach(ev => { if (!haveEvents.has(ev.triggerKey)) STATE.challengerResults.push(ev); });
     Object.entries(s.legacyStartingOwgr || {}).forEach(([k, v]) => { if (!(k in STATE.legacyStartingOwgr)) STATE.legacyStartingOwgr[k] = v; });
@@ -694,44 +696,100 @@
         last: ['Whitfield', 'Hargrove', 'Callahan', 'Prescott', 'Radford', 'Duncan', 'Ellison', 'Tatum', 'Winslow', 'Kirkland', 'Ashby', 'Merritt', 'Sawyer', 'Thorne', 'Holloway', 'Lassiter', 'Crenshaw', 'Tolbert', 'Nash', 'Griggs', 'Beckett', 'Calloway', 'Driscoll', 'Emerson', 'Fairbanks', 'Gallman', 'Hutchings', 'Ingraham', 'Jernigan', 'Kingsley', 'Lockwood', 'Marchetti', 'Nesbitt', 'Overby', 'Pemberton', 'Quimby', 'Rutledge', 'Seaver', 'Trammell', 'Underhill', 'Vance', 'Wexford', 'Yancey', 'Blackwood', 'Cavendish', 'Dunmore', 'Estridge', 'Fenwick', 'Garrity', 'Halloran'],
         country: 'USA',
       },
-      ENG: { first: ['Oliver', 'Harry', 'George', 'Jack', 'Freddie', 'Charlie', 'Alfie', 'Archie', 'Toby', 'Finlay', 'Theo', 'Rupert', 'Miles', 'Hugo', 'Sebastian', 'Edmund', 'Nathaniel', 'Percy', 'Barnaby', 'Julian'], last: ['Pemberton', 'Ashcroft', 'Fairweather', 'Lowther', 'Whitmore', 'Dacre', 'Sherwin', 'Barlow', 'Tremaine', 'Eastwick', 'Gresham', 'Holbrook', 'Kingsford', 'Marlowe', 'Nettleton', 'Osgood', 'Pettigrew', 'Redcliffe', 'Stanmore', 'Wyndham'], country: 'ENG' },
-      SWE: { first: ['Erik', 'Anton', 'Viktor', 'Gustav', 'Oscar', 'Filip', 'Linus', 'Axel', 'Emil', 'Hugo', 'Albin', 'Melker', 'Isak', 'Vidar', 'Sixten', 'Elias', 'Loke', 'Alvin', 'Nils', 'Gunnar'], last: ['Lindqvist', 'Bergstrom', 'Nilsson', 'Sandberg', 'Wahlgren', 'Holmqvist', 'Sjoberg', 'Ekstrom', 'Fransson', 'Lindgren', 'Bystrom', 'Dahlgren', 'Engstrom', 'Falk', 'Gyllenhaal', 'Hedlund', 'Isaksson', 'Jonsson', 'Karlsson', 'Lundqvist'], country: 'SWE' },
-      KOR: { first: ['Min-jun', 'Seo-jun', 'Do-yun', 'Ji-ho', 'Tae-yang', 'Joon-ho', 'Hyun-woo', 'Sung-min', 'Woo-jin', 'Kang-min', 'Jae-won', 'Dong-hyun', 'Sung-ho', 'Yong-jun', 'Chang-min', 'Hyun-jun', 'Jin-woo', 'Seung-min', 'Tae-min', 'Woo-seok'], last: ['Kim', 'Lee', 'Park', 'Choi', 'Jung', 'Kang', 'Yoon', 'Lim', 'Han', 'Shin', 'Oh', 'Seo', 'Kwon', 'Hwang', 'Song', 'Ahn', 'Yoo', 'Bae', 'Cho', 'Nam'], country: 'KOR' },
-      JPN: { first: ['Haruto', 'Sota', 'Ren', 'Yuto', 'Kaito', 'Riku', 'Sora', 'Yamato', 'Daiki', 'Hinata', 'Sho', 'Kenta', 'Ryusei', 'Yuma', 'Kohei', 'Naoki', 'Shota', 'Taiga', 'Kaname', 'Ryota'], last: ['Watanabe', 'Kobayashi', 'Yamamoto', 'Nakamura', 'Ito', 'Saito', 'Matsumoto', 'Inoue', 'Kimura', 'Hayashi', 'Suzuki', 'Takahashi', 'Yoshida', 'Yamaguchi', 'Sasaki', 'Yamada', 'Shimizu', 'Mori', 'Ikeda', 'Hashimoto'], country: 'JPN' },
-      RSA: { first: ['Pieter', 'Jaco', 'Riaan', 'Dawie', 'Johan', 'Willem', 'Stefan', 'Heinrich', 'Andre', 'Marius', 'Hendrik', 'Cornelius', 'Francois', 'Gideon', 'Izak', 'Louwrens', 'Nico', 'Reinhardt', 'Tiaan', 'Werner'], last: ['Botha', 'Du Plessis', 'Van Wyk', 'Kruger', 'Nel', 'Pretorius', 'Fourie', 'Erasmus', 'Venter', 'Steyn', 'Coetzee', 'Els', 'Grobler', 'Joubert', 'Labuschagne', 'Marais', 'Naude', 'Oosthuizen', 'Prinsloo', 'Swanepoel'], country: 'RSA' },
-      AUS: { first: ['Lachlan', 'Riley', 'Jayden', 'Ky', 'Corey', 'Zach', 'Nathan', 'Brayden', 'Ethan', 'Hayden', 'Cooper', 'Flynn', 'Harrison', 'Jarrah', 'Kade', 'Levi', 'Mitchell', 'Noah', 'Rhys', 'Tate'], last: ['Ballantyne', 'Fenwick', 'Overton', 'Carrick', 'Blythe', 'Dunmore', 'Harkness', 'Speight', 'Colefax', 'Rutherglen', 'Ashdown', 'Braddock', 'Cathcart', 'Dunstan', 'Everleigh', 'Farraday', 'Grantham', 'Hawksley', 'Ingleby', 'Kestrel'], country: 'AUS' },
+      ENG: { first: ['Oliver', 'Harry', 'George', 'Jack', 'Freddie', 'Charlie', 'Alfie', 'Archie', 'Toby', 'Finlay', 'Theo', 'Rupert', 'Miles', 'Hugo', 'Sebastian', 'Edmund', 'Nathaniel', 'Percy', 'Barnaby', 'Julian'], last: ['Pemberton', 'Ashcroft', 'Fairweather', 'Lowther', 'Whitmore', 'Dacre', 'Sherwin', 'Barlow', 'Tremaine', 'Eastwick', 'Gresham', 'Holbrook', 'Kingsford', 'Marlowe', 'Nettleton', 'Osgood', 'Pettigrew', 'Redcliffe', 'Stanmore', 'Wyndham', 'Ainsworth', 'Bancroft', 'Calverley', 'Denholm', 'Ellerby', 'Fothergill', 'Garside', 'Hatherley', 'Ingram', 'Kettering', 'Latchford', 'Mortlake', 'Northcott', 'Oakeshott', 'Penrose', 'Quarrington', 'Ravenhill', 'Selby', 'Thackray', 'Wetherall'], country: 'ENG' },
+      SWE: { first: ['Erik', 'Anton', 'Viktor', 'Gustav', 'Oscar', 'Filip', 'Linus', 'Axel', 'Emil', 'Hugo', 'Albin', 'Melker', 'Isak', 'Vidar', 'Sixten', 'Elias', 'Loke', 'Alvin', 'Nils', 'Gunnar'], last: ['Lindqvist', 'Bergstrom', 'Nilsson', 'Sandberg', 'Wahlgren', 'Holmqvist', 'Sjoberg', 'Ekstrom', 'Fransson', 'Lindgren', 'Bystrom', 'Dahlgren', 'Engstrom', 'Falk', 'Gyllenhaal', 'Hedlund', 'Isaksson', 'Jonsson', 'Karlsson', 'Lundqvist', 'Norberg', 'Oberg', 'Pettersson', 'Rydell', 'Stenmark', 'Tornqvist', 'Ulvaeus', 'Vikstrom', 'Westerlund', 'Akerman', 'Backlund', 'Cederholm', 'Edvardsson', 'Forsgren', 'Granqvist', 'Hallberg', 'Ivarsson', 'Kjellin', 'Lofgren', 'Moberg'], country: 'SWE' },
+      KOR: { first: ['Min-jun', 'Seo-jun', 'Do-yun', 'Ji-ho', 'Tae-yang', 'Joon-ho', 'Hyun-woo', 'Sung-min', 'Woo-jin', 'Kang-min', 'Jae-won', 'Dong-hyun', 'Sung-ho', 'Yong-jun', 'Chang-min', 'Hyun-jun', 'Jin-woo', 'Seung-min', 'Tae-min', 'Woo-seok'], last: ['Kim', 'Lee', 'Park', 'Choi', 'Jung', 'Kang', 'Yoon', 'Lim', 'Han', 'Shin', 'Oh', 'Seo', 'Kwon', 'Hwang', 'Song', 'Ahn', 'Yoo', 'Bae', 'Cho', 'Nam', 'Ryu', 'Moon', 'Jang', 'Baek', 'Huh', 'Noh', 'Min', 'Jin', 'Ma', 'Byun', 'Do', 'Joo', 'Ko', 'Koo', 'Ha', 'Gong', 'Pyo', 'Sung', 'Yeo', 'Chu'], country: 'KOR' },
+      JPN: { first: ['Haruto', 'Sota', 'Ren', 'Yuto', 'Kaito', 'Riku', 'Sora', 'Yamato', 'Daiki', 'Hinata', 'Sho', 'Kenta', 'Ryusei', 'Yuma', 'Kohei', 'Naoki', 'Shota', 'Taiga', 'Kaname', 'Ryota'], last: ['Watanabe', 'Kobayashi', 'Yamamoto', 'Nakamura', 'Ito', 'Saito', 'Matsumoto', 'Inoue', 'Kimura', 'Hayashi', 'Suzuki', 'Takahashi', 'Yoshida', 'Yamaguchi', 'Sasaki', 'Yamada', 'Shimizu', 'Mori', 'Ikeda', 'Hashimoto', 'Fujita', 'Ogawa', 'Goto', 'Okada', 'Hasegawa', 'Murakami', 'Kondo', 'Ishikawa', 'Maeda', 'Fujii', 'Aoki', 'Sakamoto', 'Endo', 'Nishimura', 'Fukuda', 'Ota', 'Miura', 'Fujiwara', 'Okamoto', 'Matsuda'], country: 'JPN' },
+      RSA: { first: ['Pieter', 'Jaco', 'Riaan', 'Dawie', 'Johan', 'Willem', 'Stefan', 'Heinrich', 'Andre', 'Marius', 'Hendrik', 'Cornelius', 'Francois', 'Gideon', 'Izak', 'Louwrens', 'Nico', 'Reinhardt', 'Tiaan', 'Werner'], last: ['Botha', 'Du Plessis', 'Van Wyk', 'Kruger', 'Nel', 'Pretorius', 'Fourie', 'Erasmus', 'Venter', 'Steyn', 'Coetzee', 'Els', 'Grobler', 'Joubert', 'Labuschagne', 'Marais', 'Naude', 'Oosthuizen', 'Prinsloo', 'Swanepoel', 'Badenhorst', 'Cilliers', 'De Villiers', 'Engelbrecht', 'Ferreira', 'Geldenhuys', 'Hattingh', 'Jansen', 'Kotze', 'Liebenberg', 'Moolman', 'Nortje', 'Olivier', 'Potgieter', 'Roux', 'Snyman', 'Theron', 'Uys', 'Vermeulen', 'Wessels'], country: 'RSA' },
+      AUS: { first: ['Lachlan', 'Riley', 'Jayden', 'Ky', 'Corey', 'Zach', 'Nathan', 'Brayden', 'Ethan', 'Hayden', 'Cooper', 'Flynn', 'Harrison', 'Jarrah', 'Kade', 'Levi', 'Mitchell', 'Noah', 'Rhys', 'Tate'], last: ['Ballantyne', 'Fenwick', 'Overton', 'Carrick', 'Blythe', 'Dunmore', 'Harkness', 'Speight', 'Colefax', 'Rutherglen', 'Ashdown', 'Braddock', 'Cathcart', 'Dunstan', 'Everleigh', 'Farraday', 'Grantham', 'Hawksley', 'Ingleby', 'Kestrel', 'Alderton', 'Bexley', 'Coburn', 'Dandridge', 'Ellesmere', 'Fairley', 'Gilmartin', 'Holcombe', 'Illingworth', 'Jarrett', 'Kinsella', 'Lonergan', 'Maddern', 'Naylor', 'Ormsby', 'Pengelly', 'Rainsford', 'Stanton', 'Trevaskis', 'Whelan'], country: 'AUS' },
+      CAN: { first: 'Liam Owen Carter Declan Beckett Hudson Maddox Ryder Easton Sawyer Lincoln Emmett Callum Brayden Tristan Nash Keegan Graydon Rowan Sutton'.split(' '), last: 'Tremblay Gagnon Bouchard Lavoie Pelletier Fraser Macdonald Sinclair Kowalchuk Drummond Thibault Leblanc Caron Ouellet Fortier Mercier Beaulieu Desrosiers Lachance Paquette Gauthier Renaud Sauve Trottier Vachon'.split(' '), country: 'CAN' },
+      SCO: { first: 'Callum Ewan Fraser Angus Hamish Rory Lewis Struan Magnus Fergus Innes Kyle Murray Ruaridh Gregor Blair Cameron Murdo Euan Lachlan'.split(' '), last: 'Macrae Mackintosh Gilmour Lockhart Drummond Fairlie Buchan Strachan Guthrie Urquhart Cargill Dalgleish Erskine Galbraith Kinnaird Laidlaw Moncrieff Pringle Rutherford Telfer'.split(' '), country: 'SCO' },
+      IRL: { first: 'Cian Oisin Tadhg Fionn Ronan Darragh Eoin Padraig Colm Niall Donal Lorcan Ruairi Shea Cathal Declan Fergal Killian Senan Cormac'.split(' '), last: 'Gallagher Brannigan Corrigan Delaney Fitzgibbon Geraghty Hennessy Kilbride Lenihan Mulcahy Noonan Prendergast Quigley Rafferty Sheridan Tierney Cassidy Donnelly Keaveney Moriarty'.split(' '), country: 'IRL' },
+      GER: { first: 'Lukas Jonas Felix Moritz Niklas Tobias Florian Leon Julian Fabian Jannik Lennart Matthis Kilian Valentin Benedikt Jakob Anton Malte Henrik'.split(' '), last: 'Brandt Hoffmann Vogel Richter Lehmann Krause Winkler Sommer Hartmann Kruger Seidel Ziegler Brenner Engel Falkner Haas Lorenz Pfeiffer Reinhardt Thalmann'.split(' '), country: 'GER' },
+      FRA: { first: 'Lucas Hugo Theo Mathis Clement Baptiste Antoine Maxime Quentin Florian Arthur Gaspard Tristan Loic Yann Remi Corentin Aurelien Bastien Titouan'.split(' '), last: 'Moreau Laurent Lefevre Girard Mercier Faure Rousseau Blanchard Chevalier Gauthier Lemaire Marchand Perrin Renard Aubert Barbier Colin Delmas Hamelin Vasseur'.split(' '), country: 'FRA' },
+      ESP: { first: 'Alejandro Pablo Alvaro Diego Javier Sergio Adrian Mario Gonzalo Iker Ruben Hector Manuel Nacho Jaime Rodrigo Ignacio Marcos Guillermo Borja'.split(' '), last: 'Navarro Ortega Serrano Molina Delgado Castillo Iglesias Cortes Guerrero Cano Prieto Mendez Cabrera Vidal Salazar Aranda Bermejo Escudero Lozano Quintana'.split(' '), country: 'ESP' },
+      ITA: { first: 'Matteo Lorenzo Riccardo Gabriele Tommaso Davide Federico Pietro Edoardo Filippo Giacomo Nicolo Alessio Emanuele Simone Cristian Michele Stefano Vittorio Leonardo'.split(' '), last: 'Ferrari Bianchi Colombo Ricci Marino Greco Bruno Gallo Conti Costa Giordano Mancini Rizzo Lombardi Barbieri Fontana Santoro Caruso Ferrara Pellegrini'.split(' '), country: 'ITA' },
+      DEN: { first: 'Mads Frederik Mikkel Emil Magnus Oliver Victor Christian Sebastian Tobias Jeppe Rasmus Anders Malthe Villads Aksel Storm Silas Bertram Laurits'.split(' '), last: 'Kjeldsen Norgaard Vestergaard Bjerregaard Dahl Friis Holm Kristensen Lauridsen Overgaard Skov Thomsen Winther Ravn Bach Gregersen Justesen Kofoed Mortensen Thygesen'.split(' '), country: 'DEN' },
+      NOR: { first: 'Sander Magnus Kristoffer Eirik Havard Sindre Vegard Tobias Jonas Espen Oystein Trym Brage Even Sigurd Torstein Aleksander Mathias Fredrik Henrik'.split(' '), last: 'Solberg Haugen Bakke Strand Lunde Moen Nygard Aasen Brekke Dahle Eide Fjeld Grotte Hagen Kvale Myhre Nordby Ruud Sletten Tveit'.split(' '), country: 'NOR' },
+      CHN: { first: 'Wei Hao Jun Yi Ming Tao Lei Bo Chen Feng Kai Long Peng Rui Xin Yang Zhen Jian Cheng Zihao'.split(' '), last: 'Wang Zhang Liu Chen Yang Huang Zhao Wu Zhou Xu Sun Ma Zhu Hu Guo He Gao Lin Luo Zheng Liang Xie Tang Han Cao'.split(' '), country: 'CHN' },
+      ARG: { first: 'Mateo Santiago Joaquin Tomas Agustin Franco Facundo Lautaro Bautista Ignacio Valentin Benjamin Ramiro Julian Nicolas Lucio Teo Bruno Felipe Salvador'.split(' '), last: 'Acosta Benitez Figueroa Ledesma Maidana Peralta Quiroga Roldan Sosa Villalba Aguirre Barrionuevo Cardozo Dominguez Escobar Ferreyra Godoy Herrera Juarez Ojeda'.split(' '), country: 'ARG' },
+      MEX: { first: 'Emiliano Santiago Leonardo Sebastian Diego Rodrigo Emilio Andres Patricio Eduardo Alonso Maximiliano Fernando Gael Iker Mauricio Octavio Renato Arturo Cesar'.split(' '), last: 'Alvarado Barrera Cervantes Dorantes Espinoza Fuentes Galindo Huerta Ibarra Jimenez Lugo Montalvo Najera Orozco Palacios Rangel Salcedo Trevino Urquiza Zamora'.split(' '), country: 'MEX' },
     };
   }
-  // Draws `n` unique prospect names, `internationalCount` of them (rest
-  // American) drawn evenly across the non-USA pools above. Never collides
-  // with any name already in play anywhere in the app.
-  function generateProspectGolfers(n, internationalCount) {
+  // ---------------- keeping new names distinct ----------------
+  // Every name that has ever belonged to a player: the built-in lists, past
+  // champions, everyone in this season (roster, depth pool, every field and
+  // result), every archived season, and STATE.usedNames, which remembers
+  // anyone who has since retired or dropped out. New names are checked
+  // against all of them with the rules in namematch.js.
+  function everyNameInGame() {
+    const s = new Set(STATE.usedNames || []);
+    const add = (n) => { if (typeof n === 'string' && n) s.add(n); };
+    const addPlayers = (list) => (list || []).forEach(p => add(p.name));
+    Object.keys(DATA.startingOwgr).forEach(add);
+    Object.keys(DATA.realBirthYears || {}).forEach(add);
+    addPlayers(DATA.backgroundPool);
+    DATA.tournaments.forEach(t => addPlayers(t.field));
+    Object.values(DATA.pastChampions).forEach(list => list.forEach(([n]) => add(n)));
+    addPlayers(STATE.currentRoster);
+    addPlayers(STATE.currentDepthPool);
+    [STATE.seasonStartingOwgr, STATE.legacyStartingOwgr, STATE.playerBirthYears].forEach(o => Object.keys(o || {}).forEach(add));
+    Object.values(STATE.majorFields || {}).forEach(f => addPlayers(f.field));
+    Object.values(STATE.scores || {}).forEach(rounds => Object.values(rounds).forEach(r => Object.keys(r || {}).forEach(add)));
+    (STATE.challengerResults || []).forEach(ev => addPlayers(ev.result));
+    (function walk(x) { // archived seasons: player rows carry a name plus a country or a score
+      if (!x || typeof x !== 'object') return;
+      if (typeof x.name === 'string' && ('country' in x || 'posLabel' in x || 'points' in x)) add(x.name);
+      Object.values(x).forEach(walk);
+    })(STATE.seasonHistory);
+    return s;
+  }
+  function rememberNames() { STATE.usedNames = Array.from(everyNameInGame()); }
+  // A forename + surname that isn't too close to anyone. Draws from the first
+  // pool, preferring a surname nobody has at all; if the random draws keep
+  // clashing it works through every combination in every pool, so a repeat is
+  // never let through.
+  function drawNewName(pools, usedSur, names) {
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    let found = null;
+    for (let tries = 0; tries < 300 && !found; tries++) {
+      const last = pick(pools[0].last);
+      if (tries < 80 && usedSur.has(lastToken(last))) continue;
+      const name = `${pick(pools[0].first)} ${last}`;
+      if (!names.clash(name)) found = { name, country: pools[0].country, last };
+    }
+    for (let p = 0; p < pools.length && !found; p++) {
+      const firsts = shuffledClient(pools[p].first);
+      for (const last of shuffledClient(pools[p].last)) {
+        const first = firsts.find(f => !names.clash(`${f} ${last}`));
+        if (first) { found = { name: `${first} ${last}`, country: pools[p].country, last }; break; }
+      }
+    }
+    if (!found) throw new Error('Fairway Draft Board: every name combination is taken');
+    names.add(found.name);
+    usedSur.add(lastToken(found.last));
+    return { name: found.name, country: found.country };
+  }
+  // Draws `n` new prospect names, `internationalCount` of them (rest American)
+  // drawn evenly across the non-USA pools above. `alsoTaken` is anyone created
+  // in the same step who isn't in STATE yet.
+  function generateProspectGolfers(n, internationalCount, alsoTaken) {
     const pools = prospectNamePools();
     pools.USA.last = DATA.clubProNames.clubProLast; // the wide shared American surname pool
     const intlKeys = Object.keys(pools).filter(k => k !== 'USA');
-    const existing = new Set(ALL_PLAYERS.map(p => p.name));
-    DATA.tournaments.forEach(t => t.field.forEach(p => existing.add(p.name)));
+    const names = makeNameIndex(everyNameInGame());
+    (alsoTaken || []).forEach(p => names.add(p.name));
     const usedSur = usedSurnameSet();
+    (alsoTaken || []).forEach(p => usedSur.add(lastToken(surname(p.name))));
     const intlSlots = new Set();
     while (intlSlots.size < Math.min(internationalCount, n)) {
       intlSlots.add(Math.floor(Math.random() * n));
     }
     const out = [];
     for (let i = 0; i < n; i++) {
-      const poolKey = intlSlots.has(i) ? intlKeys[Math.floor(Math.random() * intlKeys.length)] : 'USA';
-      const pool = pools[poolKey];
-      let name, last, tries = 0;
-      // Prefer a surname nobody in the game already has; only once a pool's
-      // genuinely run dry of fresh ones does a repeat get through.
-      do {
-        const f = pool.first[Math.floor(Math.random() * pool.first.length)];
-        last = pool.last[Math.floor(Math.random() * pool.last.length)];
-        name = `${f} ${last}`;
-        tries++;
-      } while ((existing.has(name) || (tries < 80 && usedSur.has(lastToken(last)))) && tries < 200);
-      existing.add(name);
-      usedSur.add(lastToken(last));
-      out.push({ name, country: pool.country });
+      const key = intlSlots.has(i) ? intlKeys[Math.floor(Math.random() * intlKeys.length)] : 'USA';
+      const fallbacks = Object.keys(pools).filter(k => k !== key).map(k => pools[k]);
+      out.push(drawNewName([pools[key], ...fallbacks], usedSur, names));
     }
     return out;
   }
@@ -976,18 +1034,14 @@
     const pickList = under60.length >= 10 ? under60 : DATA.pastChampions.pga.filter(([, by]) => DATA.year - by < 70);
     pickList.slice(0, 10).forEach(([name, by, country]) => set.set(name, pastChampionEntry(name, country)));
     const prevYear = addExemptions(set, 'pga');
-    // Club pros: a different surname each, and never one already carried by
-    // anyone in the game.
+    // Club pros: a different surname each where possible, and never a name
+    // too close to anyone who has ever been in the game.
     const usedSur = usedSurnameSet();
+    const names = makeNameIndex(everyNameInGame());
+    set.forEach((p, name) => names.add(name));
+    const bank = { first: DATA.clubProNames.clubPro, last: DATA.clubProNames.clubProLast, country: 'USA' };
     for (let i = 0; i < 20; i++) {
-      let name, l, tries = 0;
-      do {
-        const f = DATA.clubProNames.clubPro[Math.floor(Math.random() * DATA.clubProNames.clubPro.length)];
-        l = DATA.clubProNames.clubProLast[Math.floor(Math.random() * DATA.clubProNames.clubProLast.length)];
-        name = `${f} ${l}`;
-        tries++;
-      } while ((set.has(name) || ALL_PLAYERS_BY_NAME.has(name) || (tries < 150 && usedSur.has(lastToken(l)))) && tries < 300);
-      usedSur.add(lastToken(l));
+      const { name } = drawNewName([bank], usedSur, names);
       set.set(name, { name, country: 'USA', tag: 'clubpro' });
     }
     return { field: Array.from(set.values()), categories: { ranking: 120, pastChamps: pickList.slice(0, 10).length, clubPros: 20, prevYear } };
@@ -1131,7 +1185,7 @@
       .map((p, i) => ({ name: p.name, country: p.country, tag: i < 4 ? 'PGA Tour U' : 'Korn Ferry Tour' }));
     let field = [...atRisk, ...challengerContingent, ...prospects];
     if (field.length < 60) {
-      const extra = generateProspectGolfers(60 - field.length, 0).map(p => ({ name: p.name, country: p.country, tag: 'Korn Ferry Tour' }));
+      const extra = generateProspectGolfers(60 - field.length, 0, prospects).map(p => ({ name: p.name, country: p.country, tag: 'Korn Ferry Tour' }));
       field = field.concat(extra);
     }
     return field;
@@ -1376,7 +1430,7 @@
         const backfill = depthPool.shift();
         if (backfill) roster.push(backfill);
         else {
-          const [fresh] = generateProspectGolfers(1, 0);
+          const [fresh] = generateProspectGolfers(1, 0, [...newRoster, ...newDepthPool, ...roster]);
           roster.push({ name: fresh.name, country: fresh.country, tag: 'tour' });
         }
       }
@@ -1386,7 +1440,7 @@
     // random fresh prospect.
     const depthAgedOutCount = agedOut.length - rosterShortfall;
     for (let i = 0; i < depthAgedOutCount; i++) {
-      const [fresh] = generateProspectGolfers(1, 0);
+      const [fresh] = generateProspectGolfers(1, 0, [...newRoster, ...newDepthPool, ...roster, ...depthPool]);
       depthPool.push({ name: fresh.name, country: fresh.country, tag: 'tour' });
     }
     return { roster, depthPool, agedOut };
@@ -1397,6 +1451,7 @@
   // year — season 2 plays out as 2029, season 3 as 2030, and so on.
   function advanceToNextSeason() {
     if (!canAdvanceToNextSeason()) return false;
+    rememberNames(); // so nobody who drops out now can ever be generated again
     const { owgr } = computeStandings(); // final World Ranking averages, captured before anything resets
     const transition = computeSeasonTransition();
     const newSeasonYear = STATE.seasonYear + 1;
@@ -4021,7 +4076,7 @@
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 28 Dec a';
+  const BUILD_LABEL = 'build 28 Dec b';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {

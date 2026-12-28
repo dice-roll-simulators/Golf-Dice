@@ -256,34 +256,59 @@
   // save, backup, snapshot, another window or a stored score entry is passed
   // through applyNameFixes so the old name never comes back — it is renamed
   // in place everywhere it appears (as a value or as a key), keeping order.
-  const NAME_FIXES = new Map([['Nico Echavarría', 'Camilo Villegas']]);
-  function applyNameFixes(root) {
+  const NAME_FIXES = new Map([
+    ['Nico Echavarría', 'Camilo Villegas'],
+    ['Stephan Jäger', 'Maximilian Kieffer'],
+    ['Dou Zecheng', 'Liang Wenchong'],
+  ]);
+  // The exception: where the duplicate was drawn into an event in place of the
+  // original player, that event's entry and scores belong to the original.
+  const EVENT_NAME_FIXES = { open: new Map([['Stephan Jäger', 'Stephan Jaeger']]) };
+  function renameIn(root, map) {
     (function walk(x) {
       if (!x || typeof x !== 'object') return;
       if (Array.isArray(x)) {
         for (let i = 0; i < x.length; i++) {
           const v = x[i];
-          if (typeof v === 'string') { if (NAME_FIXES.has(v)) x[i] = NAME_FIXES.get(v); }
+          if (typeof v === 'string') { if (map.has(v)) x[i] = map.get(v); }
           else walk(v);
         }
         return;
       }
       const keys = Object.keys(x);
-      if (keys.some(k => NAME_FIXES.has(k))) {
+      if (keys.some(k => map.has(k))) {
         const entries = keys.map(k => [k, x[k]]);
         keys.forEach(k => { delete x[k]; });
         entries.forEach(([k, v]) => {
-          const nk = NAME_FIXES.has(k) ? NAME_FIXES.get(k) : k;
+          const nk = map.has(k) ? map.get(k) : k;
           if (!(nk in x)) x[nk] = v;
         });
       }
       Object.keys(x).forEach(k => {
         const v = x[k];
-        if (typeof v === 'string') { if (NAME_FIXES.has(v)) x[k] = NAME_FIXES.get(v); }
+        if (typeof v === 'string') { if (map.has(v)) x[k] = map.get(v); }
         else walk(v);
       });
     })(root);
     return root;
+  }
+  // For anything belonging to ONE event (its scores, field or playoff).
+  function fixEventNames(part, tKey) {
+    if (EVENT_NAME_FIXES[tKey]) renameIn(part, EVENT_NAME_FIXES[tKey]);
+    return renameIn(part, NAME_FIXES);
+  }
+  function fixName(name, tKey) {
+    const ev = EVENT_NAME_FIXES[tKey];
+    return (ev && ev.get(name)) || NAME_FIXES.get(name) || name;
+  }
+  // For a whole saved state: the event exceptions first, then everything else.
+  function applyNameFixes(state) {
+    Object.keys(EVENT_NAME_FIXES).forEach(tKey => {
+      ['scores', 'majorFields', 'playoffs'].forEach(part => {
+        if (state && state[part] && state[part][tKey]) fixEventNames(state[part][tKey], tKey);
+      });
+    });
+    return renameIn(state, NAME_FIXES);
   }
   let STATE = defaultState();
   try {
@@ -338,7 +363,7 @@
   // doesn't have, unless the stored copy is newer and nothing is being typed
   // here (then a changed hole takes the stored value).
   function mergeScoreEntry(tKey, n, payload, preferPayload) {
-    if (payload && payload.d) applyNameFixes(payload.d);
+    if (payload && payload.d) fixEventNames(payload.d, tKey);
     if (!payload || !payload.d || (payload.s || 1) !== (STATE.seasonNumber || 1)) return false;
     const sc = STATE.scores[tKey] || (STATE.scores[tKey] = {});
     const rd = sc['r' + n] || (sc['r' + n] = {});
@@ -3962,6 +3987,7 @@
     liveChannel.onmessage = (e) => {
       const m = e.data;
       if (!m || m.from === TAB_ID || !byKey[m.tKey]) return;
+      m.name = fixName(m.name, m.tKey); // a window still on an older build
       setHoleInState(m.tKey, m.n, m.name, m.idx, m.v);
       liveOverlay.set([m.tKey, m.n, m.name, m.idx].join('|'), m);
       liveActiveTKey = m.tKey;
@@ -3995,7 +4021,7 @@
   // Small label under the menu: which build this window is running, and
   // whether live updates from other windows are arriving — so a window that
   // is still on an older copy of the page (needs a reload) is obvious.
-  const BUILD_LABEL = 'build 17 Dec a';
+  const BUILD_LABEL = 'build 28 Dec a';
   function updateSyncLabel() {
     let el = document.getElementById('sync-label');
     if (!el) {
